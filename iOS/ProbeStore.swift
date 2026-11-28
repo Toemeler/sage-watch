@@ -56,14 +56,13 @@ final class ProbeStore: ObservableObject {
     @Published private(set) var logBytes: Int64 = 0
 
     /// groups in the order the Lab tab shows them
-    static let groupOrder = ["watch", "hk", "motion", "batched", "air", "steps", "activity", "gps", "lines", "probe"]
+    static let groupOrder = ["watch", "hk", "motion", "air", "steps", "activity", "gps", "lines", "probe"]
 
     static func groupTitle(_ g: String) -> String {
         switch g {
         case "watch": return "Watch"
         case "hk": return "Health (newest sample)"
         case "motion": return "Motion 50 Hz"
-        case "batched": return "High-rate sensors"
         case "air": return "Barometer and altitude"
         case "steps": return "Pedometer"
         case "activity": return "Activity"

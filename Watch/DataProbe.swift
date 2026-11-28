@@ -7,13 +7,11 @@ import WatchKit
 
 /// Data lab (test build): records everything the watch can measure, as fast as it can, and sends it to the iPhone.
 ///
-/// - files (ProbeFormat streams, 2-minute chunks through `Outbox`): device motion 50 Hz, the batched 800 Hz
-///   accelerometer and 200 Hz device motion, barometer, absolute altitude, pedometer, motion activity, GPS, compass,
+/// - files (ProbeFormat streams, 2-minute chunks through `Outbox`): device motion 50 Hz, barometer, absolute altitude, pedometer, motion activity, GPS, compass,
 ///   every Health sample the watch holds (24 h back, then live), heartbeat intervals, and the watch's own status;
 /// - a snapshot of the newest values once a second over `sendMessage` while the iPhone is reachable.
 ///
-/// A Mind & Body workout session keeps the app running in the background (and the batched sensors only deliver
-/// during a workout); the workout is discarded when the probe stops, so nothing is saved to Health.
+/// A Mind & Body workout session keeps the app running in the background; the workout is discarded when the probe stops, so nothing is saved to Health.
 /// Switched on the watch or from the iPhone.
 final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HKWorkoutSessionDelegate, HKLiveWorkoutBuilderDelegate {
     static let shared = DataProbe()
@@ -27,8 +25,6 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
     @Published private(set) var sentSnapshots = 0
     /// what is not available on this watch, and errors (newest last)
     @Published private(set) var notes: [String] = []
-    /// the 800 Hz accelerometer and 200 Hz device motion (large: ~100 MB an hour before compression)
-    @Published var highRate: Bool { didSet { UserDefaults.standard.set(highRate, forKey: Keys.highRate) } }
     /// GPS and compass (battery)
     @Published var gps: Bool { didSet { UserDefaults.standard.set(gps, forKey: Keys.gps) } }
 
@@ -36,7 +32,7 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
     var wantsOn: Bool { UserDefaults.standard.bool(forKey: Keys.on) }
 
     private enum Keys {
-        static let on = "probe.on", highRate = "probe.highRate", gps = "probe.gps"
+        static let on = "probe.on", gps = "probe.gps"
     }
 
     static var root: URL {
@@ -56,8 +52,6 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
     private let altimeter = CMAltimeter()
     private let pedometer = CMPedometer()
     private let activityManager = CMMotionActivityManager()
-    private var batched: CMBatchedSensorManager?
-    private var batchTasks: [Task<Void, Never>] = []
     private var location: CLLocationManager?       // main thread
     private let store = HKHealthStore()
     private var session: HKWorkoutSession?           // main thread
@@ -81,7 +75,6 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
 
     private override init() {
         let d = UserDefaults.standard
-        highRate = d.object(forKey: Keys.highRate) as? Bool ?? true
         gps = d.object(forKey: Keys.gps) as? Bool ?? true
         super.init()
     }
@@ -122,7 +115,7 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
         startPedometer(since: now)
         startActivity()
         if gps { startLocation() }
-        // Health access first: the workout session needs it, then the batched sensors need the session
+        // Health access first: the workout session needs it
         startHealth(since: now, recovered: recovered)
         startTimers()
     }
@@ -154,7 +147,6 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
         UserDefaults.standard.set(false, forKey: Keys.on)
         endSession()
         motion.stopDeviceMotionUpdates()
-        stopBatched()
         altimeter.stopRelativeAltitudeUpdates()
         altimeter.stopAbsoluteAltitudeUpdates()
         pedometer.stopUpdates()
@@ -304,73 +296,6 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
             latest["motion.magnetic z"] = m.field.z
             latest["motion.magnetic accuracy"] = Double(m.accuracy.rawValue)
         }
-    }
-
-    private func startBatched() {
-        let accelOK = CMBatchedSensorManager.isAccelerometerSupported
-        let motionOK = CMBatchedSensorManager.isDeviceMotionSupported
-        if !accelOK { note("800 Hz accelerometer: not supported on this watch") }
-        if !motionOK { note("200 Hz device motion: not supported on this watch") }
-        guard accelOK || motionOK else { return }
-        let manager = CMBatchedSensorManager()
-        batched = manager
-        if accelOK {
-            let task = Task.detached(priority: .utility) { [weak self] in
-                do {
-                    for try await batch in manager.accelerometerUpdates() {
-                        guard let self else { return }
-                        self.queue.async { self.handleAccelBatch(batch) }
-                    }
-                } catch {
-                    self?.note("800 Hz accelerometer: \(error.localizedDescription)")
-                }
-            }
-            batchTasks.append(task)
-        }
-        if motionOK {
-            let task = Task.detached(priority: .utility) { [weak self] in
-                do {
-                    for try await batch in manager.deviceMotionUpdates() {
-                        guard let self else { return }
-                        self.queue.async { self.handleMotionBatch(batch) }
-                    }
-                } catch {
-                    self?.note("200 Hz device motion: \(error.localizedDescription)")
-                }
-            }
-            batchTasks.append(task)
-        }
-    }
-
-    private func stopBatched() {
-        batched?.stopAccelerometerUpdates()
-        batched?.stopDeviceMotionUpdates()
-        for t in batchTasks { t.cancel() }
-        batchTasks = []
-        batched = nil
-    }
-
-    /// runs on queue
-    private func handleAccelBatch(_ batch: [CMAccelerometerData]) {
-        for d in batch {
-            let t = unixTime(d.timestamp)
-            let a = d.acceleration
-            write(ProbeFormat.accel, "\(RecordingFormat.unix(t)),\(Self.f(a.x)),\(Self.f(a.y)),\(Self.f(a.z))", at: t)
-        }
-        latest["batched.accel batch size"] = Double(batch.count)
-    }
-
-    /// runs on queue
-    private func handleMotionBatch(_ batch: [CMDeviceMotion]) {
-        for d in batch {
-            let t = unixTime(d.timestamp)
-            let a = d.userAcceleration, g = d.gravity, r = d.rotationRate
-            let q = d.attitude.quaternion
-            var parts: [String] = [RecordingFormat.unix(t)]
-            for v in [a.x, a.y, a.z, g.x, g.y, g.z, r.x, r.y, r.z, q.w, q.x, q.y, q.z] { parts.append(Self.f(v)) }
-            write(ProbeFormat.fastMotion, parts.joined(separator: ","), at: t)
-        }
-        latest["batched.motion batch size"] = Double(batch.count)
     }
 
     // MARK: barometer, pedometer, activity
@@ -626,7 +551,6 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
                     self.note("Health: workouts are off for Sage (iPhone: Settings › Health › Data Access & Devices › Sage), so no workout session and no live heart rate")
                 }
                 if let s = recovered { self.adopt(s, start: since) } else { self.beginSession(start: since) }
-                if self.highRate { self.startBatched() }
             }
             let quantities: Set<HKQuantityType> = Set(Self.quantityTypes)
             self.store.preferredUnits(for: quantities) { map, _ in
@@ -921,8 +845,6 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
         sensors["gyroscope"] = motion.isGyroAvailable
         sensors["device_motion"] = motion.isDeviceMotionAvailable
         sensors["magnetic_reference"] = CMMotionManager.availableAttitudeReferenceFrames().contains(.xMagneticNorthZVertical)
-        sensors["batched_accelerometer"] = CMBatchedSensorManager.isAccelerometerSupported
-        sensors["batched_device_motion"] = CMBatchedSensorManager.isDeviceMotionSupported
         sensors["barometer"] = CMAltimeter.isRelativeAltitudeAvailable()
         sensors["absolute_altitude"] = CMAltimeter.isAbsoluteAltitudeAvailable()
         sensors["steps"] = CMPedometer.isStepCountingAvailable()
@@ -947,7 +869,6 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
         meta["app"] = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
         meta["build"] = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
         meta["time_zone"] = TimeZone.current.identifier
-        meta["high_rate"] = highRate
         meta["gps"] = gps
         meta["sensors"] = sensors
         if let end {

@@ -28,7 +28,6 @@ struct DataProbeControls: View {
             }
 
             Section("Capture (next start)") {
-                Toggle("800 Hz / 200 Hz", isOn: $probe.highRate)
                 Toggle("GPS and compass", isOn: $probe.gps)
             }
 

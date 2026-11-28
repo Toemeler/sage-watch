@@ -38,12 +38,6 @@ enum ProbeFormat {
     /// roll/pitch/yaw (rad), compass heading (deg, -1 if unknown), calibrated magnetic field (µT) and its accuracy (-1…2)
     static let motion = "probe-motion"
     static let motionHeader = "unix_time,ax,ay,az,gx,gy,gz,rx,ry,rz,qw,qx,qy,qz,roll,pitch,yaw,heading_deg,mx,my,mz,mag_accuracy"
-    /// 800 Hz accelerometer (g) from the batched sensor manager (watches that have it, during a workout)
-    static let accel = "probe-accel800"
-    static let accelHeader = "unix_time,x,y,z"
-    /// 200 Hz device motion from the batched sensor manager
-    static let fastMotion = "probe-motion200"
-    static let fastMotionHeader = "unix_time,ax,ay,az,gx,gy,gz,rx,ry,rz,qw,qx,qy,qz"
     /// barometer: pressure (kPa), altitude change since the probe started (m)
     static let pressure = "probe-baro"
     static let pressureHeader = "unix_time,pressure_kpa,relative_altitude_m"
@@ -75,17 +69,12 @@ enum ProbeFormat {
     static let device = "probe-device"
     static let deviceHeader = "unix_time,battery,battery_state,thermal,low_power,water_lock,wrist,crown,app_state,reachable,uptime_s,free_mb,workout_session,files_waiting,lines_total"
 
-    /// the big streams (an export without raw motion leaves them out)
-    static let highRate: Set<String> = [motion, accel, fastMotion]
-
-    static let all: [String] = [health, beats, motion, accel, fastMotion, pressure, altitude, steps, stepEvents,
+    static let all: [String] = [health, beats, motion, pressure, altitude, steps, stepEvents,
                                 activity, location, compass, device]
 
     static func header(of stream: String) -> String {
         switch stream {
         case motion: return motionHeader
-        case accel: return accelHeader
-        case fastMotion: return fastMotionHeader
         case pressure: return pressureHeader
         case altitude: return altitudeHeader
         case steps: return stepsHeader
@@ -103,8 +92,6 @@ enum ProbeFormat {
     static func title(of stream: String) -> String {
         switch stream {
         case motion: return "Device motion 50 Hz"
-        case accel: return "Accelerometer 800 Hz"
-        case fastMotion: return "Device motion 200 Hz"
         case pressure: return "Barometer"
         case altitude: return "Absolute altitude"
         case steps: return "Pedometer"

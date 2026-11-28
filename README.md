@@ -4,7 +4,6 @@ A test build with only data, no watch face or other design: it gets as much data
 
 - **Watch:** one screen, the data probe. Switch *Probe* on, or start it from the iPhone. A Mind & Body workout session keeps it recording in the background. The workout is discarded and never saved to Health. It records:
   - device motion at 50 Hz: acceleration, gravity, rotation, attitude, heading, magnetic field
-  - the batched 800 Hz accelerometer and 200 Hz device motion, on watches that have them
   - barometer, absolute altitude, pedometer (steps, distance, floors, cadence, pace, pause/resume) and motion activity
   - GPS and the compass
   - every Health sample the watch holds, from 24 h back and then live, limited to what an Apple Watch SE 3 records: 29 quantity types, 10 category types, heartbeat series with beat-to-beat times, and workouts
