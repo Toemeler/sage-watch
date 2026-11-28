@@ -43,7 +43,6 @@ struct ProbeView: View {
             Button("Open on the watch and start") { store.startOnWatch() }
             HStack {
                 Button("Start") { store.send(ProbeLink.start) }.buttonStyle(.bordered)
-                Button("Stop") { store.send(ProbeLink.stop) }.buttonStyle(.bordered)
                 Button("Send files") { store.send(ProbeLink.ship) }.buttonStyle(.bordered)
                 Button("Status") { store.send(ProbeLink.status) }.buttonStyle(.bordered)
             }

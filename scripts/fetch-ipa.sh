@@ -17,8 +17,9 @@ echo "run $run"
 
 start=$(date +%s)
 while :; do
+  status=""; conclusion=""
   read -r status conclusion < <(gh run view "$run" --json jobs \
-    --jq '.jobs[] | select(.name=="ipa") | "\(.status) \(.conclusion // "-")"')
+    --jq '.jobs[] | select(.name=="ipa") | "\(.status) \(.conclusion // "-")"') || true
   [ "$status" = "completed" ] && break
   sleep 8
 done

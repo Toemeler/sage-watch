@@ -174,7 +174,7 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
     func handle(_ command: String) -> [String: Any] {
         switch command {
         case ProbeLink.start: start()
-        case ProbeLink.stop: stop()
+        case ProbeLink.stop: break         // always on, like a workout app
         case ProbeLink.ship: shipOpenChunks()
         default: break
         }
@@ -542,6 +542,7 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
                 if self.store.authorizationStatus(for: HKObjectType.workoutType()) == .sharingDenied {
                     self.note("Health: workouts are off for Sage (iPhone: Settings › Health › Data Access & Devices › Sage), so no workout session and no live heart rate")
                 }
+                self.healthReady = true
                 if let s = recovered { self.adopt(s, start: since) } else { self.beginSession(start: since) }
             }
             let quantities: Set<HKQuantityType> = Set(Self.quantityTypes)
@@ -553,6 +554,15 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
     }
 
     // MARK: workout session (main thread)
+
+    /// Health access was answered: from now on the watchdog may (re)start the session
+    private var healthReady = false
+
+    /// like a workout app: the session must never end. Called every 5 s; starts a new one if it ended or failed.
+    private func keepSessionAlive() {
+        guard running, healthReady, session == nil else { return }
+        beginSession(start: Date())
+    }
 
     private func beginSession(start: Date) {
         guard session == nil else { return }
@@ -592,6 +602,10 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
 
     func workoutSession(_ workoutSession: HKWorkoutSession, didChangeTo toState: HKWorkoutSessionState,
                         from fromState: HKWorkoutSessionState, date: Date) {
+        if toState == .paused {
+            workoutSession.resume()         // never paused: the probe keeps recording
+            return
+        }
         guard toState == .ended else { return }
         let b = builder
         DispatchQueue.main.async {
@@ -605,6 +619,14 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
 
     func workoutSession(_ workoutSession: HKWorkoutSession, didFailWithError error: Error) {
         note("Workout session: \(error.localizedDescription)")
+        // drop it; the watchdog starts a new one within 5 s
+        DispatchQueue.main.async {
+            guard self.session === workoutSession else { return }
+            workoutSession.end()
+            self.session = nil
+            self.builder = nil
+            self.sessionRunning = false
+        }
     }
 
     func workoutBuilderDidCollectEvent(_ workoutBuilder: HKLiveWorkoutBuilder) {}
@@ -741,6 +763,7 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
     private var statusTicks = 0
     private func logStatus() {
         statusTicks += 1
+        keepSessionAlive()
         if statusTicks % 12 == 0 { queryPedometerToday() }
         let device = WKInterfaceDevice.current()
         device.isBatteryMonitoringEnabled = true
