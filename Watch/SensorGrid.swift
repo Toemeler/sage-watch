@@ -1,4 +1,5 @@
 import SwiftUI
+import WatchKit
 import CoreMotion
 import WatchConnectivity
 
@@ -36,28 +37,51 @@ struct SensorGrid: View {
         Dot(id: "iPhone", key: "iphone", window: nil)
     ]
 
-    private let columns: [GridItem] = Array(repeating: GridItem(.flexible(), spacing: 4), count: 4)
+    private let columns: [GridItem] = Array(repeating: GridItem(.flexible(), spacing: 2), count: 5)
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { tl in
             ScrollView {
-                LazyVGrid(columns: columns, spacing: 8) {
-                    ForEach(Self.dots) { dot in
-                        cell(dot, ok: working(dot, now: tl.date))
+                VStack(spacing: 6) {
+                    header(tl.date)
+                    LazyVGrid(columns: columns, spacing: 5) {
+                        ForEach(Self.dots) { dot in
+                            cell(dot, ok: working(dot, now: tl.date))
+                        }
                     }
                 }
-                .padding(.horizontal, 4)
+                .padding(.horizontal, 2)
             }
         }
     }
 
+    /// the time and the battery
+    private func header(_ now: Date) -> some View {
+        let device = WKInterfaceDevice.current()
+        device.isBatteryMonitoringEnabled = true
+        let level: Float = device.batteryLevel
+        let percent: String = level >= 0 ? "\(Int((level * 100).rounded())) %" : "– %"
+        let charging: Bool = device.batteryState == .charging || device.batteryState == .full
+        return HStack(alignment: .firstTextBaseline) {
+            Text(now.formatted(date: .omitted, time: .shortened))
+                .font(.system(size: 30, weight: .medium, design: .rounded))
+                .monospacedDigit()
+            Spacer()
+            Text(charging ? "⚡︎\(percent)" : percent)
+                .font(.system(size: 15, weight: .medium, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(level >= 0 && level < 0.2 && !charging ? Color.red : Color.secondary)
+        }
+        .padding(.horizontal, 4)
+    }
+
     private func cell(_ dot: Dot, ok: Bool) -> some View {
-        VStack(spacing: 2) {
+        VStack(spacing: 1) {
             Circle()
                 .fill(ok ? Color.green : Color.red)
-                .frame(width: 14, height: 14)
+                .frame(width: 10, height: 10)
             Text(dot.id)
-                .font(.system(size: 9))
+                .font(.system(size: 8))
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
                 .foregroundStyle(.secondary)
