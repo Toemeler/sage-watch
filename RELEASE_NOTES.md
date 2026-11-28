@@ -4,4 +4,4 @@ Only data, no face or other design. The watch's probe records every sensor and H
 
 **Install:** add `Sage.ipa` in SideStore, then install the watch app from the Watch app on iPhone (My Watch › Available Apps). This replaces Sage; install a `main` build to get the face back.
 
-**Use:** on the iPhone, tap *Open on the watch and start*. You can also switch *Probe* on on the watch. Allow Health, Motion and Location when asked.
+**Use:** open the app on the watch; the probe starts by itself. Each dot is one data source: green works, red does not. Allow Health, Motion and Location when asked.

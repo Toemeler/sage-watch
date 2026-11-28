@@ -25,15 +25,8 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
     @Published private(set) var sentSnapshots = 0
     /// what is not available on this watch, and errors (newest last)
     @Published private(set) var notes: [String] = []
-    /// GPS and compass (battery)
-    @Published var gps: Bool { didSet { UserDefaults.standard.set(gps, forKey: Keys.gps) } }
-
-    /// the probe was on when Sage last ran: switch it back on at launch
-    var wantsOn: Bool { UserDefaults.standard.bool(forKey: Keys.on) }
-
-    private enum Keys {
-        static let on = "probe.on", gps = "probe.gps"
-    }
+    /// when each source last delivered (unix s), by stream name, "hk.<type>", "heart"; refreshed once a second
+    @Published private(set) var lastSeen: [String: Double] = [:]
 
     static var root: URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("Probe", isDirectory: true)
@@ -72,10 +65,9 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
     private var motionSamples = 0
     private var units: [HKQuantityType: HKUnit] = [:]
     private var seenSeries = Set<UUID>()
+    private var seen: [String: Double] = [:]
 
     private override init() {
-        let d = UserDefaults.standard
-        gps = d.object(forKey: Keys.gps) as? Bool ?? true
         super.init()
     }
 
@@ -86,7 +78,6 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
         guard !running else { return }
         // a recovery in flight decides itself (a second workout session would fail)
         if recovered == nil && recovering { return }
-        UserDefaults.standard.set(true, forKey: Keys.on)
         let now = Date()
         let id = ProbeFormat.segmentPrefix + RecordingFormat.segmentID(for: now)
         let dir = Self.root.appendingPathComponent(id, isDirectory: true)
@@ -103,6 +94,7 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
             self.wave = []
             self.motionSamples = 0
             self.seenSeries = []
+            self.seen = [:]
             self.bootOffset = offset
         }
         notes = []
@@ -114,7 +106,7 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
         startAltimeter()
         startPedometer(since: now)
         startActivity()
-        if gps { startLocation() }
+        startLocation()
         // Health access first: the workout session needs it
         startHealth(since: now, recovered: recovered)
         startTimers()
@@ -135,7 +127,7 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
                 }
                 if let s = recovered {
                     self.start(recovered: s)
-                } else if self.wantsOn {
+                } else {
                     self.start()
                 }
             }
@@ -144,7 +136,6 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
 
     func stop() {
         guard running else { return }
-        UserDefaults.standard.set(false, forKey: Keys.on)
         endSession()
         motion.stopDeviceMotionUpdates()
         altimeter.stopRelativeAltitudeUpdates()
@@ -205,6 +196,7 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
             files[stream] = file
         }
         file.append(line, at: t)
+        seen[stream] = Date().timeIntervalSince1970
         counts[stream, default: 0] += 1
         lineCount += 1
     }
@@ -639,6 +631,7 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
         queue.async {
             for (name, v, unit) in values {
                 self.latest["workout.\(name)"] = v
+                if name == "HeartRate" { self.seen["heart"] = Date().timeIntervalSince1970 }
                 self.latest["unit.workout.\(name)"] = unit
             }
         }
@@ -703,6 +696,7 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
             write(ProbeFormat.health, line, at: now)
             if let number {
                 latest["hk.\(name)"] = number
+                seen["hk.\(name)"] = now
                 latest["unit.hk.\(name)"] = unit
             }
         }
@@ -825,9 +819,11 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
         let waveData = ProbeLink.packWave(Array(wave.suffix(50)))
         let total = lineCount
         let perStream = counts
+        let seenNow = seen
         DispatchQueue.main.async {
             self.totalLines = total
             self.streamLines = perStream
+            self.lastSeen = seenNow
             guard WCSession.isSupported() else { return }
             let s = WCSession.default
             guard s.activationState == .activated, s.isReachable else { return }
@@ -869,7 +865,6 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
         meta["app"] = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
         meta["build"] = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
         meta["time_zone"] = TimeZone.current.identifier
-        meta["gps"] = gps
         meta["sensors"] = sensors
         if let end {
             meta["end"] = end.timeIntervalSince1970

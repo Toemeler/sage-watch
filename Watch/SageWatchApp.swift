@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Data lab (test build): the watch app is only the data probe.
+/// Data lab (test build): the probe runs in the background all the time; the screen only shows which sources work.
 @main
 struct SageWatchApp: App {
     @WKApplicationDelegateAdaptor(WatchAppDelegate.self) private var appDelegate
@@ -8,16 +8,13 @@ struct SageWatchApp: App {
 
     var body: some Scene {
         WindowGroup {
-            NavigationStack {
-                DataProbeControls()
-            }
-            .onAppear {
-                // a probe that was on when the app last ran carries on
-                if DataProbe.shared.wantsOn { DataProbe.shared.start() }
-            }
-            .onChange(of: phase) { _, p in
-                if p == .active { Outbox.shared.resendAll() }
-            }
+            SensorGrid()
+                .onAppear { DataProbe.shared.start() }
+                .onChange(of: phase) { _, p in
+                    guard p == .active else { return }
+                    DataProbe.shared.start()            // no-op while running
+                    Outbox.shared.resendAll()
+                }
         }
     }
 }

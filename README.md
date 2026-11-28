@@ -2,7 +2,7 @@
 
 A test build with only data, no watch face or other design: it gets as much data as it can off the Apple Watch, sends it to the iPhone, records it there and shows it.
 
-- **Watch:** one screen, the data probe. Switch *Probe* on, or start it from the iPhone. A Mind & Body workout session keeps it recording in the background. The workout is discarded and never saved to Health. It records:
+- **Watch:** the probe starts with the app and runs in the background. The screen is a grid of dots, one per data source: green while it delivers, red when it does not. A Mind & Body workout session keeps it recording in the background. The workout is discarded and never saved to Health. It records:
   - device motion at 50 Hz: acceleration, gravity, rotation, attitude, heading, magnetic field
   - barometer, absolute altitude, pedometer (steps, distance, floors, cadence, pace, pause/resume) and motion activity
   - GPS and the compass
