@@ -68,8 +68,14 @@ enum ProbeFormat {
     /// every 5 s: the watch itself
     static let device = "probe-device"
     static let deviceHeader = "unix_time,battery,battery_state,thermal,low_power,water_lock,wrist,crown,app_state,reachable,uptime_s,free_mb,workout_session,files_waiting,lines_total"
+    /// the system's background accelerometer log (50 Hz, g), written for the time the app was not running
+    static let gapAccel = "probe-accelgap"
+    static let gapAccelHeader = "unix_time,x,y,z"
+    /// launches, recoveries, workout session starts/ends/failures, gaps and how they were filled
+    static let events = "probe-events"
+    static let eventsHeader = "unix_time,event,detail"
 
-    static let all: [String] = [health, beats, motion, pressure, altitude, steps, stepEvents,
+    static let all: [String] = [events, health, beats, motion, gapAccel, pressure, altitude, steps, stepEvents,
                                 activity, location, compass, device]
 
     static func header(of stream: String) -> String {
@@ -85,6 +91,8 @@ enum ProbeFormat {
         case health: return healthHeader
         case beats: return beatsHeader
         case device: return deviceHeader
+        case gapAccel: return gapAccelHeader
+        case events: return eventsHeader
         default: return "unix_time,value"
         }
     }
@@ -102,6 +110,8 @@ enum ProbeFormat {
         case health: return "Health samples"
         case beats: return "Heartbeat intervals"
         case device: return "Watch status"
+        case gapAccel: return "Accelerometer while closed"
+        case events: return "Events and gaps"
         default: return stream
         }
     }

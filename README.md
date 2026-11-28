@@ -10,6 +10,13 @@ A test build with only data, no watch face or other design: it gets as much data
   - live workout heart rate and energy
   - the watch's own status every 5 s: battery, temperature state, Low Power, Water Lock, wrist, app state, free space
 - **Transfer:** CSV files in 2-minute chunks, compressed, through WatchConnectivity file transfers. They are resent until the iPhone has them. Live values go to the iPhone once a second while it is near.
+- **No loss:**
+  - every line reaches the watch's disk within 1 s
+  - a workout session ended or failed is restarted within 5 s
+  - after a crash or relaunch, the gap is filled from the system's background accelerometer log (50 Hz, kept 3 days) and its activity history
+  - Health is backfilled from the last moment the probe recorded, up to 7 days
+  - the iPhone keeps any file it cannot unpack
+  - every launch, session change and gap is in the event log
 - **iPhone:** one screen, the data lab:
   - every live value, with a chart of its history
   - the wrist's acceleration waveform

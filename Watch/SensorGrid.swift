@@ -31,6 +31,7 @@ struct SensorGrid: View {
         Dot(id: "Temp", key: "hk.AppleSleepingWristTemperature", window: nil),
         Dot(id: "Sleep", key: "hk.SleepAnalysis", window: nil),
         Dot(id: "Status", key: ProbeFormat.device, window: 30),
+        Dot(id: "Backup", key: "recorder", window: nil),
         Dot(id: "Workout", key: "session", window: nil),
         Dot(id: "iPhone", key: "iphone", window: nil)
     ]
@@ -69,6 +70,9 @@ struct SensorGrid: View {
         switch dot.key {
         case "session":
             return probe.sessionRunning
+        case "recorder":
+            // the system's background accelerometer log that fills gaps
+            return CMSensorRecorder.isAccelerometerRecordingAvailable() && CMSensorRecorder.authorizationStatus() == .authorized
         case "iphone":
             return WCSession.isSupported() && WCSession.default.activationState == .activated && WCSession.default.isReachable
         case ProbeFormat.steps:

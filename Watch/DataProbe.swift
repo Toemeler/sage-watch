@@ -67,6 +67,16 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
     private var seenSeries = Set<UUID>()
     private var seen: [String: Double] = [:]
 
+    /// the system's own 50 Hz accelerometer log (kept 3 days, also while the app is not running): fills gaps
+    private let sensorRecorder = CMSensorRecorder()
+    /// Health backfill starts here (main thread, set at start)
+    private var healthFrom = Date().addingTimeInterval(-86_400)
+
+    private enum Saved {
+        /// the last moment the probe surely recorded motion (unix s), every 5 s
+        static let covered = "probe.coveredUntil"
+    }
+
     private override init() {
         super.init()
     }
@@ -101,6 +111,18 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
         running = true
         startedAt = now
         writeMeta(segment: id, start: now, end: nil)
+
+        // what was missed while the app was not running
+        let nowT = now.timeIntervalSince1970
+        let covered = UserDefaults.standard.object(forKey: Saved.covered) as? Double
+        let backfillFrom = max(nowT - 7 * 86_400, min(nowT - 86_400, (covered ?? nowT) - 3600))
+        healthFrom = Date(timeIntervalSince1970: backfillFrom)
+        event("start", recovered != nil ? "recovered workout" : "launch")
+        if let c = covered, nowT - c > 10 {
+            event("gap", "no data for \(Int(nowT - c)) s since \(RecordingFormat.unix(c))")
+            fillGap(from: c, to: nowT)
+        }
+        startSensorRecorder()
 
         startMotion()
         startAltimeter()
@@ -199,6 +221,85 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
         seen[stream] = Date().timeIntervalSince1970
         counts[stream, default: 0] += 1
         lineCount += 1
+    }
+
+    /// one line in the event log (launches, recoveries, session restarts, gaps); any thread
+    private func event(_ kind: String, _ detail: String) {
+        let t = Date().timeIntervalSince1970
+        let line = "\(RecordingFormat.unix(t)),\(kind),\(ProbeFormat.field(detail))"
+        queue.async {
+            self.write(ProbeFormat.events, line, at: t)
+            self.files[ProbeFormat.events]?.flush()
+        }
+    }
+
+    // MARK: gaps (the app was not running)
+
+    /// keeps the system recording the accelerometer for the next 12 h (renewed every hour)
+    private func startSensorRecorder() {
+        guard CMSensorRecorder.isAccelerometerRecordingAvailable() else {
+            note("Background accelerometer: not available")
+            return
+        }
+        sensorRecorder.recordAccelerometer(forDuration: 12 * 3600)
+    }
+
+    /// Writes what the system recorded between `from` and `to`: its accelerometer log (50 Hz) and the motion
+    /// activity history. The accelerometer log arrives a few minutes late, so it is read 4 min after the start.
+    private func fillGap(from: Double, to: Double) {
+        let start = max(from, to - 3 * 86_400)
+        if CMMotionActivityManager.isActivityAvailable() {
+            activityManager.queryActivityStarting(from: Date(timeIntervalSince1970: start), to: Date(timeIntervalSince1970: to),
+                                                  to: opQueue) { [weak self] list, _ in
+                guard let self, let list else { return }
+                for a in list {
+                    let flags: [Bool] = [a.stationary, a.walking, a.running, a.cycling, a.automotive, a.unknown]
+                    let line = "\(RecordingFormat.unix(a.startDate)),\(flags.map { $0 ? "1" : "0" }.joined(separator: ",")),\(a.confidence.rawValue)"
+                    self.write(ProbeFormat.activity, line, at: Date().timeIntervalSince1970)
+                }
+                self.event("gap_activity", "\(list.count) activity changes")
+            }
+        }
+        guard CMSensorRecorder.isAccelerometerRecordingAvailable() else { return }
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 240) { [weak self] in
+            self?.readRecordedAccelerometer(from: start, to: to)
+        }
+    }
+
+    /// runs on a background queue: the recorder's log in 12 h pieces (its limit per query)
+    private func readRecordedAccelerometer(from: Double, to: Double) {
+        var t0 = from
+        var total = 0
+        while t0 < to {
+            let t1 = min(to, t0 + 12 * 3600)
+            if let list = sensorRecorder.accelerometerData(from: Date(timeIntervalSince1970: t0), to: Date(timeIntervalSince1970: t1)) {
+                var batch: [String] = []
+                batch.reserveCapacity(2000)
+                for case let d as CMRecordedAccelerometerData in list {
+                    let a = d.acceleration
+                    batch.append("\(RecordingFormat.unix(d.startDate)),\(Self.f(a.x)),\(Self.f(a.y)),\(Self.f(a.z))")
+                    if batch.count >= 2000 {
+                        let lines = batch
+                        batch.removeAll(keepingCapacity: true)
+                        total += lines.count
+                        queue.async { self.writeLines(ProbeFormat.gapAccel, lines) }
+                    }
+                }
+                if !batch.isEmpty {
+                    let lines = batch
+                    total += lines.count
+                    queue.async { self.writeLines(ProbeFormat.gapAccel, lines) }
+                }
+            }
+            t0 = t1
+        }
+        event("gap_accelerometer", "\(total) samples from \(RecordingFormat.unix(from)) to \(RecordingFormat.unix(to))")
+    }
+
+    /// runs on queue; the chunk rotates by the moment of writing (old samples must not open a chunk each)
+    private func writeLines(_ stream: String, _ lines: [String]) {
+        let now = Date().timeIntervalSince1970
+        for l in lines { write(stream, l, at: now) }
     }
 
     private func note(_ text: String) {
@@ -580,8 +681,10 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
                 if let error { self?.note("Workout: \(error.localizedDescription)") }
             }
             sessionRunning = true
+            event("session_start", "")
         } catch {
             note("Workout session: \(error.localizedDescription)")
+            event("session_error", error.localizedDescription)
         }
     }
 
@@ -593,6 +696,7 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
         session = s
         builder = b
         sessionRunning = true
+        event("session_recovered", "")
     }
 
     private func endSession() {
@@ -607,6 +711,7 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
             return
         }
         guard toState == .ended else { return }
+        event("session_end", "the watchdog starts a new one")
         let b = builder
         DispatchQueue.main.async {
             self.session = nil
@@ -619,6 +724,7 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
 
     func workoutSession(_ workoutSession: HKWorkoutSession, didFailWithError error: Error) {
         note("Workout session: \(error.localizedDescription)")
+        event("session_fail", error.localizedDescription)
         // drop it; the watchdog starts a new one within 5 s
         DispatchQueue.main.async {
             guard self.session === workoutSession else { return }
@@ -662,7 +768,7 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
     /// one anchored query per type: everything from 24 h before the start, then every new sample (main thread)
     private func runHealthQueries(since: Date) {
         guard running else { return }
-        let predicate = HKQuery.predicateForSamples(withStart: since.addingTimeInterval(-86_400), end: nil, options: [])
+        let predicate = HKQuery.predicateForSamples(withStart: healthFrom, end: nil, options: [])
         for type in Self.sampleTypes {
             let handler: (HKAnchoredObjectQuery, [HKSample]?, [HKDeletedObject]?, HKQueryAnchor?, Error?) -> Void = { [weak self] _, samples, _, _, _ in
                 guard let self, let samples, !samples.isEmpty else { return }
@@ -764,6 +870,9 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
     private func logStatus() {
         statusTicks += 1
         keepSessionAlive()
+        // how far the recording surely reaches: a later start fills everything after this from the system's logs
+        if let m = lastSeen[ProbeFormat.motion] { UserDefaults.standard.set(m, forKey: Saved.covered) }
+        if statusTicks % 720 == 0 { startSensorRecorder() }       // hourly: the system log never runs out
         if statusTicks % 12 == 0 { queryPedometerToday() }
         let device = WKInterfaceDevice.current()
         device.isBatteryMonitoringEnabled = true
@@ -834,6 +943,8 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
 
     /// runs on queue, once a second
     private func sendSnapshot() {
+        // every buffered line reaches the file each second: a crash loses at most this second
+        for f in files.values { f.flush() }
         var snap: [String: Any] = latest
         let now = Date().timeIntervalSince1970
         snap["t"] = now
@@ -895,5 +1006,12 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
         }
         guard let data = try? JSONSerialization.data(withJSONObject: meta, options: [.prettyPrinted, .sortedKeys]) else { return }
         Outbox.shared.shipData(data, name: RecordingFormat.metaName, segment: id)
+    }
+}
+
+/// the sensor recorder's results as a Swift sequence (`for case let d as CMRecordedAccelerometerData in list`)
+extension CMSensorDataList: Sequence {
+    public func makeIterator() -> NSFastEnumerationIterator {
+        NSFastEnumerationIterator(self)
     }
 }

@@ -115,8 +115,14 @@ final class Receiver: NSObject, ObservableObject, WCSessionDelegate {
         if name.hasSuffix(RecordingFormat.compressedSuffix) {
             name = String(name.dropLast(RecordingFormat.compressedSuffix.count))
             if let packed = try? Data(contentsOf: file.fileURL),
-               let raw = try? (packed as NSData).decompressed(using: .zlib) as Data {
-                try? raw.write(to: dir.appendingPathComponent(name), options: .atomic)
+               let raw = try? (packed as NSData).decompressed(using: .zlib) as Data,
+               (try? raw.write(to: dir.appendingPathComponent(name), options: .atomic)) != nil {
+                // unpacked
+            } else {
+                // never lose a file the watch already deleted: keep it packed
+                let dest = dir.appendingPathComponent(name + RecordingFormat.compressedSuffix)
+                try? fm.removeItem(at: dest)
+                try? fm.copyItem(at: file.fileURL, to: dest)
             }
         } else {
             let dest = dir.appendingPathComponent(name)
