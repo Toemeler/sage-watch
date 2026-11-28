@@ -53,6 +53,9 @@ struct SensorGrid: View {
                 .padding(.horizontal, 2)
             }
         }
+        // the system time in the top-right corner is hidden: the app shows its own, larger clock
+        // (underscored but public SwiftUI API, watchOS 6+)
+        ._statusBarHidden(true)
     }
 
     /// the time and the battery
@@ -64,8 +67,10 @@ struct SensorGrid: View {
         let charging: Bool = device.batteryState == .charging || device.batteryState == .full
         return HStack(alignment: .firstTextBaseline) {
             Text(now.formatted(date: .omitted, time: .shortened))
-                .font(.system(size: 30, weight: .medium, design: .rounded))
+                .font(.system(size: 44, weight: .semibold, design: .rounded))
                 .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
             Spacer()
             Text(charging ? "⚡︎\(percent)" : percent)
                 .font(.system(size: 15, weight: .medium, design: .rounded))
