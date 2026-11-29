@@ -151,6 +151,7 @@ final class LampSwitch: ObservableObject {
             otherWay(id)
         }
         if direct == nil { probeDirect() }
+        keepFresh()
     }
 
     private var who: String { target_ == Lamp.all && Lamp.mine.count > 1 ? "Lamps" : Lamp.name(Lamp.ips(target_)[0]) }

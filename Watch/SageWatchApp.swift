@@ -14,6 +14,7 @@ struct SageWatchApp: App {
                     guard p == .active else { return }
                     DataProbe.shared.start()            // no-op while running
                     Outbox.shared.resendAll()
+                    LampSwitch.shared.keepFresh()
                 }
                 // the watch-face complication: sagedata://lamp/toggle?target=all
                 .onOpenURL { url in
