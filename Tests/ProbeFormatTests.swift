@@ -53,6 +53,54 @@ final class ProbeFormatTests: XCTestCase {
         XCTAssertEqual(d.series(column: 1).map(\.1), [101.3, 101.2, 101.1])
     }
 
+    func testZipExportSplitsBelowTheLimit() throws {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("zip-test-\(UUID().uuidString)")
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+        // random hex lines: compress about 2x, so 3 files of 600 kB cannot fit one 400 kB zip
+        var files: [URL] = []
+        for i in 0..<3 {
+            var text = "unix_time,value\n"
+            for _ in 0..<12_000 { text += "\(i),\(UUID().uuidString)\(UUID().uuidString)\n" }
+            let u = dir.appendingPathComponent("probe-test_\(i).csv")
+            try text.write(to: u, atomically: true, encoding: .utf8)
+            files.append(u)
+        }
+        let limit: Int64 = 400_000
+        let zips = try ZipExport.make(files, name: "unit-test", maxBytes: limit)
+        XCTAssertGreaterThan(zips.count, 1)
+        for z in zips {
+            XCTAssertLessThanOrEqual(ZipExport.size(z), limit, z.lastPathComponent)
+            XCTAssertTrue(z.lastPathComponent.hasPrefix("unit-test-"))
+            XCTAssertEqual(z.pathExtension, "zip")
+        }
+        // one big file is cut by lines
+        let single = try ZipExport.make([files[0]], name: "unit-single", maxBytes: 150_000)
+        XCTAssertGreaterThan(single.count, 1)
+        for z in single { XCTAssertLessThanOrEqual(ZipExport.size(z), 150_000) }
+        // small enough: one zip with the plain name
+        let one = try ZipExport.make([files[0]], name: "unit-one")
+        XCTAssertEqual(one.map(\.lastPathComponent), ["unit-one.zip"])
+    }
+
+    func testSplitByLinesKeepsTheHeader() throws {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("split-test-\(UUID().uuidString)")
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+        let u = dir.appendingPathComponent("a.csv")
+        try "h1,h2\n1,a\n2,b\n3,c\n4,d\n".write(to: u, atomically: true, encoding: .utf8)
+        let parts = try ZipExport.splitByLines(u, into: dir)
+        XCTAssertEqual(parts.count, 2)
+        let a = try String(contentsOf: parts[0], encoding: .utf8)
+        let b = try String(contentsOf: parts[1], encoding: .utf8)
+        XCTAssertTrue(a.hasPrefix("h1,h2\n"))
+        XCTAssertTrue(b.hasPrefix("h1,h2\n"))
+        let rows = (a + b).split(separator: "\n").filter { $0 != "h1,h2" }
+        XCTAssertEqual(rows, ["1,a", "2,b", "3,c", "4,d"])
+    }
+
     func testValueDisplay() {
         XCTAssertEqual(ProbeValue.number(72).display, "72.00")
         XCTAssertEqual(ProbeValue.number(1013.31).display, "1013.3")

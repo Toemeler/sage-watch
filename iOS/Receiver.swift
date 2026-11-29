@@ -80,22 +80,11 @@ final class Receiver: NSObject, ObservableObject, WCSessionDelegate {
         return obj
     }
 
-    /// a zip of one segment (CSV files and segment.json) to share
-    static func zip(_ segment: Segment) throws -> URL {
+    /// one segment (CSV files and segment.json) as zips of at most 30 MB each; blocking, call off the main thread
+    static func zip(_ segment: Segment) throws -> [URL] {
         let dir = root.appendingPathComponent(segment.id, isDirectory: true)
-        let dest = FileManager.default.temporaryDirectory.appendingPathComponent("\(segment.id).zip")
-        var coordinatorError: NSError?
-        var copyError: Error?
-        NSFileCoordinator().coordinate(readingItemAt: dir, options: [.forUploading], error: &coordinatorError) { zipped in
-            do {
-                try? FileManager.default.removeItem(at: dest)
-                try FileManager.default.copyItem(at: zipped, to: dest)
-            } catch {
-                copyError = error
-            }
-        }
-        if let e = coordinatorError ?? copyError { throw e }
-        return dest
+        let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
+        return try ZipExport.make(files, name: segment.id)
     }
 
     private static func safe(_ s: String) -> String {

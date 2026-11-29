@@ -167,6 +167,13 @@ final class ProbeStore: ObservableObject {
         }
     }
 
+    /// every day's live log as zips of at most 30 MB each; blocking, call off the main thread
+    static func zipLog() throws -> [URL] {
+        let files = ((try? FileManager.default.contentsOfDirectory(at: logRoot, includingPropertiesForKeys: nil)) ?? [])
+            .filter { $0.pathExtension == "jsonl" }
+        return try ZipExport.make(files, name: "probe-live")
+    }
+
     // MARK: commands to the watch
 
     func send(_ command: String) {

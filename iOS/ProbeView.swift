@@ -1,6 +1,46 @@
 import SwiftUI
 import Charts
 
+/// A button that builds zips (at most 30 MB each) off the main thread, then a share button for all of them.
+struct ZipShareRow: View {
+    let title: String
+    let make: () throws -> [URL]
+    @State private var urls: [URL] = []
+    @State private var busy = false
+    @State private var error: String?
+
+    var body: some View {
+        if urls.isEmpty {
+            Button(busy ? "Zipping…" : title) { build() }
+                .disabled(busy)
+        } else {
+            ShareLink(items: urls) {
+                Label(urls.count == 1 ? urls[0].lastPathComponent : "\(urls.count) zips (max 30 MB each)",
+                      systemImage: "square.and.arrow.up")
+            }
+            Button("Zip again") { build() }.font(.footnote)
+        }
+        if let error { Text(error).font(.footnote).foregroundStyle(.red) }
+    }
+
+    private func build() {
+        busy = true
+        error = nil
+        urls = []
+        let work = make
+        Task {
+            let result: Result<[URL], Error> = await Task.detached(priority: .userInitiated) {
+                Result { try work() }
+            }.value
+            busy = false
+            switch result {
+            case .success(let u): urls = u
+            case .failure(let e): error = e.localizedDescription
+            }
+        }
+    }
+}
+
 /// One point of a probe chart.
 struct ProbePoint: Identifiable {
     let id: Int
@@ -50,11 +90,9 @@ struct ProbeView: View {
             if let s = store.status {
                 Text(s).font(.footnote).foregroundStyle(Theme.muted)
             }
-            if let url = store.logFile {
-                ShareLink(item: url) {
-                    Label("Live log · \(ByteCountFormatter.string(fromByteCount: store.logBytes, countStyle: .file))",
-                          systemImage: "square.and.arrow.up")
-                }
+            if store.logFile != nil {
+                ZipShareRow(title: "Zip live log · \(ByteCountFormatter.string(fromByteCount: store.logBytes, countStyle: .file)) today",
+                            make: { try ProbeStore.zipLog() })
             }
         } header: {
             Text("Watch probe")
@@ -210,22 +248,16 @@ struct ProbeSegmentView: View {
     let segment: Segment
     @State private var streams: [StreamInfo] = []
     @State private var metaRows: [MetaRow] = []
-    @State private var zipURL: URL?
-    @State private var zipError: String?
 
     private var dir: URL { Receiver.root.appendingPathComponent(segment.id, isDirectory: true) }
 
     var body: some View {
+        let seg = segment
         List {
             Section {
-                if let url = zipURL {
-                    ShareLink(item: url) { Label(url.lastPathComponent, systemImage: "square.and.arrow.up") }
-                } else {
-                    Button("Zip this run to share") {
-                        do { zipURL = try Receiver.zip(segment) } catch { zipError = error.localizedDescription }
-                    }
-                }
-                if let e = zipError { Text(e).font(.footnote).foregroundStyle(.red) }
+                ZipShareRow(title: "Zip this run to share", make: { try Receiver.zip(seg) })
+            } footer: {
+                Text("Large runs are split into several zips of at most 30 MB each.")
             }
             Section("Streams") {
                 if streams.isEmpty { Text("No CSV files yet.").foregroundStyle(Theme.muted) }
