@@ -6,7 +6,7 @@ on:
   push:
     branches: [main, data-lab]
     tags: ["v*"]
-    paths-ignore: ["**.md", "LICENSE", "scripts/fetch-ipa.sh"]
+    paths-ignore: ["**.md", "LICENSE", "scripts/fetch-ipa.sh", "scripts/pull_logs.py"]
   pull_request:
   workflow_dispatch:
 

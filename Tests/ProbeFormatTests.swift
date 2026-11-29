@@ -101,6 +101,11 @@ final class ProbeFormatTests: XCTestCase {
         XCTAssertEqual(rows, ["1,a", "2,b", "3,c", "4,d"])
     }
 
+    func testReleaseTagBuildNumber() {
+        XCTAssertEqual(Updater.build(ofTag: "v0.5.0-build.150"), 150)
+        XCTAssertNil(Updater.build(ofTag: "v0.5.0"))
+    }
+
     func testValueDisplay() {
         XCTAssertEqual(ProbeValue.number(72).display, "72.00")
         XCTAssertEqual(ProbeValue.number(1013.31).display, "1013.3")

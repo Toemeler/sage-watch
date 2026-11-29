@@ -52,6 +52,7 @@ struct ProbePoint: Identifiable {
 struct ProbeView: View {
     @ObservedObject private var store = ProbeStore.shared
     @ObservedObject private var receiver = Receiver.shared
+    @ObservedObject private var updater = Updater.shared
 
     var body: some View {
         NavigationStack {
@@ -66,6 +67,7 @@ struct ProbeView: View {
             .navigationTitle("Data lab")
             .refreshable { receiver.reload() }
             .onAppear { receiver.reload() }
+            .task { await updater.check() }      // a new build shows as "Update to build N"
         }
     }
 
@@ -80,6 +82,7 @@ struct ProbeView: View {
                 Text(receiver.watchPaired ? "The watch app is not installed (Watch app › Available Apps)." : "No paired watch found yet.")
                     .font(.footnote).foregroundStyle(.orange)
             }
+            updateRow
             Button("Open on the watch and start") { store.startOnWatch() }
             HStack {
                 Button("Start") { store.send(ProbeLink.start) }.buttonStyle(.bordered)
@@ -98,6 +101,25 @@ struct ProbeView: View {
             Text("Watch probe")
         } footer: {
             Text("The probe records every sensor and Health type the watch has. Live values arrive once a second while the watch is near and are logged on this iPhone; the files arrive every 2 minutes and are listed below (also in Files › On My iPhone › Sage).")
+        }
+    }
+
+    /// over the air: the newest CI build, installed through SideStore
+    @ViewBuilder private var updateRow: some View {
+        if updater.updateAvailable {
+            Button {
+                updater.install()
+            } label: {
+                Label("Update to build \(updater.latestBuild ?? 0)", systemImage: "arrow.down.circle.fill")
+            }
+        } else {
+            Button(updater.checking ? "Checking for updates…" : "Check for update (build \(updater.installedBuild))") {
+                Task { await updater.check() }
+            }
+            .disabled(updater.checking)
+        }
+        if let s = updater.status {
+            Text(s).font(.footnote).foregroundStyle(Theme.muted)
         }
     }
 
