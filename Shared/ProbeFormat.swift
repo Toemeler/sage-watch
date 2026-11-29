@@ -7,6 +7,8 @@ enum ProbeLink {
     /// iPhone → watch (sendMessage with reply): [commandKey: start / stop / ship / status]
     static let commandKey = "probe"
     static let start = "start", stop = "stop", ship = "ship", status = "status"
+    /// "missed:<GestureKind>": you made that gesture and nothing fired (the watch keeps the last 12 s of motion)
+    static let missedPrefix = "missed:"
     /// watch → iPhone, once a second: [snapshotKey: [String: Double or String], waveKey: Float32 |a| at 50 Hz]
     static let snapshotKey = "probeSnapshot"
     static let waveKey = "probeWave"
@@ -76,9 +78,12 @@ enum ProbeFormat {
     /// launches, recoveries, workout session starts/ends/failures, gaps and how they were filled
     static let events = "probe-events"
     static let eventsHeader = "unix_time,event,detail"
+    /// gesture lab: 100 Hz motion around every detection (4 s) and every "missed" (12 s), in the detector's frame
+    static let gesture = "probe-gesture"
+    static let gestureHeader = "unix_time,label,ax,ay,az,gx,gy,gz,rx,ry,rz"
 
     static let all: [String] = [events, health, beats, motion, gapAccel, pressure, altitude, steps, stepEvents,
-                                activity, location, compass, device]
+                                activity, location, compass, device, gesture]
 
     static func header(of stream: String) -> String {
         switch stream {
@@ -95,6 +100,7 @@ enum ProbeFormat {
         case device: return deviceHeader
         case gapAccel: return gapAccelHeader
         case events: return eventsHeader
+        case gesture: return gestureHeader
         default: return "unix_time,value"
         }
     }
@@ -114,6 +120,7 @@ enum ProbeFormat {
         case device: return "Watch status"
         case gapAccel: return "Accelerometer while closed"
         case events: return "Events and gaps"
+        case gesture: return "Gesture snippets 100 Hz"
         default: return stream
         }
     }

@@ -1,38 +1,40 @@
 import Foundation
 
-/// Gesture lab (test build): arm gestures you would not make by accident, detected on the watch from 50 Hz device
-/// motion, to try them out as switches (lamps off, ...). Each one is rated on the iPhone: did it fire when you did it,
-/// and did it fire when you did not.
+/// Gesture lab (test build): small, quiet gestures you would not make by accident, detected on the watch from
+/// 100 Hz device motion, to try them out as switches (lamps off, ...). They work with the screen off. Each one is
+/// rated on the iPhone: did it fire when you did it, and did it fire when you did not.
 ///
 /// Axes as on a watch worn on the left wrist with the crown on the right: x along the forearm towards the hand,
 /// y across the wrist in the face's plane, z out of the face. The watch turns its samples into this frame when it is
 /// worn the other way round.
 enum GestureKind: String, CaseIterable, Identifiable {
     case systemDoubleTap
-    case twistShake
-    case doubleKnock
-    case palmFlip
-    case armUp
-    case doublePunch
-    case circles
-    case doubleChop
-    case pointTwist
-    case armShake
+    case pinch2
+    case pinch3
+    case snap
+    case watchTap2
+    case flick
+    case twist2
+    case tiltHold
+    case smallCircles
+    case nudge2
+    case smallShake
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .systemDoubleTap: return "Double tap (pinch)"
-        case .twistShake: return "Twist shake"
-        case .doubleKnock: return "Double knock"
-        case .palmFlip: return "Palm flip x2"
-        case .armUp: return "Arm up, hold"
-        case .doublePunch: return "Double punch"
-        case .circles: return "Two circles"
-        case .doubleChop: return "Double chop"
-        case .pointTwist: return "Point + twist"
-        case .armShake: return "Arm shake"
+        case .systemDoubleTap: return "Apple double tap"
+        case .pinch2: return "Pinch ×2"
+        case .pinch3: return "Pinch ×3"
+        case .snap: return "Finger snap"
+        case .watchTap2: return "Tap watch ×2"
+        case .flick: return "Wrist flick"
+        case .twist2: return "Small twist ×2"
+        case .tiltHold: return "Tilt, hold, back"
+        case .smallCircles: return "Small circles"
+        case .nudge2: return "Nudge ×2"
+        case .smallShake: return "Small shake"
         }
     }
 
@@ -40,25 +42,27 @@ enum GestureKind: String, CaseIterable, Identifiable {
     var how: String {
         switch self {
         case .systemDoubleTap:
-            return "Apple's double tap: tap index finger and thumb together twice. Only while the watch screen is on and shows the app."
-        case .twistShake:
-            return "Turn the wrist fast back and forth 3 times, like shaking a stuck doorknob (5 quick turns)."
-        case .doubleKnock:
-            return "Hold still, then knock twice on a table with the knuckles of the watch hand (knock-knock)."
-        case .palmFlip:
-            return "Arm in front, palm down: flip palm up, down, up, down within about 2 s."
-        case .armUp:
-            return "Stretch the watch arm straight up to the ceiling and hold it still for about 1 s."
-        case .doublePunch:
-            return "Arm level: punch forward twice fast (punch-punch), stopping hard each time."
-        case .circles:
-            return "Arm stretched: draw two big circles in the air with the hand, about 1 s per circle."
-        case .doubleChop:
-            return "Two sharp karate chops downward with the watch hand, stopping hard each time."
-        case .pointTwist:
-            return "Point the arm level at something, hold still for half a second, then turn the wrist once and back."
-        case .armShake:
-            return "Shake the whole forearm hard, like a cocktail shaker, for about a second."
+            return "Apple's own: thumb and index finger together twice. Only while the screen is on and shows the app (for comparison)."
+        case .pinch2:
+            return "Our own pinch, screen off too: keep the arm still, tap thumb and index finger together twice, firmly."
+        case .pinch3:
+            return "Arm still, pinch three times in a row."
+        case .snap:
+            return "Arm still, snap your fingers once."
+        case .watchTap2:
+            return "Tap the watch glass or case twice with a finger of the other hand."
+        case .flick:
+            return "Arm still, then one quick small flick of the wrist (turn out and straight back), then still again."
+        case .twist2:
+            return "Gently turn the wrist back and forth twice (about 20°, not fast)."
+        case .tiltHold:
+            return "Arm in front, face up: tilt the wrist sideways (thumb up), hold still half a second, tilt back."
+        case .smallCircles:
+            return "Draw two small circles with the hand (a few cm, about 2 s each)."
+        case .nudge2:
+            return "Push the hand a little forward and back twice, quickly, like a tiny poke."
+        case .smallShake:
+            return "Shake the hand slightly side to side 3 times (small, quick)."
         }
     }
 }
@@ -146,52 +150,54 @@ struct LobeCounter {
     var meanPeak: Double { peaks.isEmpty ? 0 : peaks.reduce(0, +) / Double(peaks.count) }
 }
 
-/// All motion gestures; feed it every sample, it reports at most one gesture at a time.
+
+/// All motion gestures; feed it every sample (100 Hz), it reports at most one gesture at a time.
 final class GestureDetector {
-    /// set from motion activity: walking or running (the shaking gestures pause meanwhile)
+    /// set from motion activity: walking or running (the moving gestures pause meanwhile)
     var walking = false
     /// after any gesture, nothing for this long
-    let refractory = 1.2
+    let refractory = 1.0
     private var quietUntil = -Double.infinity
 
-    // twist shake
-    private var twist = LobeCounter(threshold: 5, maxPause: 0.45)
-    // double knock
-    private var knockSpikeStart: Double?
-    private var knockSpikePeak = 0.0
-    private var knocks: [(t: Double, peak: Double)] = []
-    private var lastBusy = -Double.infinity          // last time |a| > 0.4 g outside a knock
-    // palm flip
-    private var faceUp: Bool?
-    private var flips: [Double] = []
-    // arm up
-    private var upSince: Double?
-    private var upLatched = false
-    // double punch
-    private var punch = LobeCounter(threshold: 1.5, maxPause: 0.4)
-    // circles
+    // taps (pinch, snap, tap on the watch): short jolts of the acceleration while the arm is still
+    private var prev: GestureSample?
+    private var noise = 0.005
+    private var tapStart: Double?
+    private var tapPeak = 0.0
+    private var taps: [(t: Double, peak: Double)] = []
+    private var busySince: Double?
+    private var lastMoving = -Double.infinity
+    // flick
+    private var flickLobes = LobeCounter(threshold: 3.5, maxPause: 0.3)
+    private var rotCalmSince: Double?
+    private var flickReadyFrom: Double?
+    private var flickCalm: Double?
+    private var flickSign = 0.0
+    // twist x2
+    private var twist = LobeCounter(threshold: 1.2, maxPause: 0.6)
+    private var twistMaxAccel = 0.0
+    // tilt, hold, back
+    private var faceUpSince: Double?
+    private var faceUpLast = -Double.infinity
+    private var faceUpLong = false
+    private var tiltSince: Double?
+    private var tiltHeldAt: Double?
+    // small circles
     private var circleAngle = 0.0
     private var circleLast: Double?
     private var circleStart = 0.0
-    private var circleLow = 0.0                      // since when the rotation is too slow
-    private var circleT = 0.0
-    // double chop
-    private var chop = LobeCounter(threshold: 1.5, maxPause: 0.4)
-    // point + twist
-    private var stillSince: Double?
-    private var armedAt: Double?
-    private var pointTwist = LobeCounter(threshold: 4, maxPause: 0.6)
-    private var pointCalm: Double?
-    // arm shake
-    private var shakePeaks: [Double] = []
-    private var shakeHigh = false
+    private var circleLow = 0.0
+    // nudge x2, small shake
+    private var nudge = LobeCounter(threshold: 0.25, maxPause: 0.35)
+    private var nudgeMax = 0.0
+    private var shake = LobeCounter(threshold: 0.25, maxPause: 0.3)
     private var shakeMax = 0.0
 
     func feed(_ s: GestureSample) -> GestureHit? {
         let hits = [
-            twistShake(s), doubleKnock(s), palmFlip(s), armUp(s), doublePunch(s),
-            circles(s), doubleChop(s), pointAndTwist(s), armShake(s)
+            taps(s), flick(s), tiltHold(s), nudge2(s), smallShake(s), twist2(s), smallCircles(s)
         ].compactMap { $0 }
+        prev = s
         guard s.t >= quietUntil, let hit = hits.first else { return nil }
         quietUntil = s.t + refractory
         resetAll()
@@ -199,122 +205,180 @@ final class GestureDetector {
     }
 
     func resetAll() {
+        taps = []
+        tapStart = nil
+        flickLobes.reset()
+        flickReadyFrom = nil
+        flickCalm = nil
         twist.reset()
-        knocks = []
-        flips = []
-        punch.reset()
+        twistMaxAccel = 0
+        tiltSince = nil
+        tiltHeldAt = nil
         circleAngle = 0
         circleLast = nil
-        chop.reset()
-        armedAt = nil
-        pointTwist.reset()
-        pointCalm = nil
-        shakePeaks = []
+        nudge.reset()
+        nudgeMax = 0
+        shake.reset()
+        shakeMax = 0
     }
 
-    // MARK: detectors (each sees every sample)
+    // MARK: taps
 
-    /// ≥5 alternating forearm turns faster than 5 rad/s within 1.5 s
-    private func twistShake(_ s: GestureSample) -> GestureHit? {
-        _ = twist.feed(s.rx, at: s.t)
-        guard twist.count >= 5, twist.span <= 1.5 else {
-            if twist.count >= 5 { twist.reset() }
-            return nil
+    /// jolts shorter than 80 ms (jerk over 5x the resting noise), the arm still around them; 0.5 s after the last
+    /// one: 1 strong = snap, 2 soft = pinch x2, 2 strong = tap on the watch, 3 = pinch x3
+    private func taps(_ s: GestureSample) -> GestureHit? {
+        guard let p = prev else { return nil }
+        let dx = s.ax - p.ax, dy = s.ay - p.ay, dz = s.az - p.az
+        let j = (dx * dx + dy * dy + dz * dz).squareRoot()
+        let threshold = Swift.max(0.025, 5 * noise)
+
+        // the arm moving (not just a jolt): more than 80 ms of rotation or acceleration
+        if s.rotation > 0.7 || s.accel > 0.2 {
+            let since = busySince ?? s.t
+            busySince = since
+            if s.t - since > 0.08 { lastMoving = s.t }
+        } else {
+            busySince = nil
         }
-        let score = twist.meanPeak
-        twist.reset()
-        return GestureHit(kind: .twistShake, t: s.t, score: score)
-    }
 
-    /// two short spikes over 1.2 g, 0.1-0.6 s apart, with the arm still before the first
-    private func doubleKnock(_ s: GestureSample) -> GestureHit? {
-        let a = s.accel
-        if let start = knockSpikeStart {
-            knockSpikePeak = Swift.max(knockSpikePeak, a)
-            if a < 0.4 {
-                let length = s.t - start
-                knockSpikeStart = nil
-                if length <= 0.12 {
-                    knocks.append((start, knockSpikePeak))
-                    knocks.removeAll { start - $0.t > 0.6 }
-                    if knocks.count >= 2 {
-                        let k = knocks.suffix(2)
-                        let first = k.first!, second = k.last!
-                        let gap = second.t - first.t
-                        knocks = []
-                        if gap >= 0.1 && gap <= 0.6 && first.t - lastBusy >= 0.3 {
-                            return GestureHit(kind: .doubleKnock, t: s.t, score: Swift.min(first.peak, second.peak))
-                        }
-                    }
+        if let start = tapStart {
+            tapPeak = Swift.max(tapPeak, j)
+            if j < threshold * 0.5 {
+                tapStart = nil
+                if s.t - start > 0.08 {
+                    taps = []                                   // a push, not a tap
+                    lastMoving = s.t
+                } else if let last = taps.last, start - last.t < 0.1 {
+                    taps[taps.count - 1].peak = Swift.max(last.peak, tapPeak)   // ringing of the same tap
                 } else {
-                    knocks = []
-                    lastBusy = s.t
+                    taps.append((start, tapPeak))
                 }
-            } else if s.t - start > 0.12 {
-                lastBusy = s.t                       // a long push, not a knock
             }
+        } else if j > threshold {
+            tapStart = s.t
+            tapPeak = j
+        } else if s.rotation < 0.7 && s.accel < 0.2 {
+            noise = noise * 0.995 + j * 0.005
+        }
+
+        guard let first = taps.first, let last = taps.last, tapStart == nil, s.t - last.t > 0.5 else { return nil }
+        let found = taps
+        taps = []
+        // still from 0.4 s before the first tap until now
+        guard lastMoving < first.t - 0.4 else { return nil }
+        for i in found.indices.dropFirst() {
+            let gap = found[i].t - found[i - 1].t
+            if gap < 0.1 || gap > 0.55 { return nil }
+        }
+        let strongest = found.map(\.peak).max() ?? 0
+        switch found.count {
+        case 1: return strongest >= 0.35 ? GestureHit(kind: .snap, t: s.t, score: strongest) : nil
+        case 2: return GestureHit(kind: strongest < 0.3 ? .pinch2 : .watchTap2, t: s.t, score: strongest)
+        case 3: return GestureHit(kind: .pinch3, t: s.t, score: strongest)
+        default: return nil
+        }
+    }
+
+    // MARK: rotations
+
+    /// still, then one fast turn out and back (2 lobes over 3.5 rad/s within 0.35 s), then still
+    private func flick(_ s: GestureSample) -> GestureHit? {
+        if flickLobes.count == 0 {
+            if s.rotation < 0.7 && s.accel < 0.3 {
+                let since = rotCalmSince ?? s.t
+                rotCalmSince = since
+                if s.t - since >= 0.4 { flickReadyFrom = s.t }
+            } else if abs(s.rx) < 3.5 {
+                rotCalmSince = nil
+                if let r = flickReadyFrom, s.t - r > 0.15 { flickReadyFrom = nil }
+            }
+            guard flickReadyFrom != nil else { return nil }
+        }
+        if flickLobes.count < 2 {
+            if flickLobes.feed(s.rx, at: s.t) && flickLobes.count == 1 { flickSign = s.rx > 0 ? 1 : -1 }
+        }
+        guard flickLobes.count > 0 else { return nil }
+        let first = flickLobes.times.first ?? s.t
+        // after the turn back: turning out again means it was more than one flick
+        let again = flickLobes.count == 2 && s.rx * flickSign > 2.5
+        if again || s.t - first > 0.8 || (flickLobes.count == 1 && s.t - first > 0.35) {
+            flickLobes.reset()
+            flickReadyFrom = nil
+            flickCalm = nil
+            rotCalmSince = nil
             return nil
         }
-        if a > 1.2 {
-            knockSpikeStart = s.t
-            knockSpikePeak = a
-        } else if a > 0.4 {
-            lastBusy = s.t
-            if let last = knocks.last, s.t - last.t > 0.15 { knocks = [] }
+        guard flickLobes.count == 2 else { return nil }
+        if abs(s.rx) < 1 && s.rotation < 1.2 {
+            let calm = flickCalm ?? s.t
+            flickCalm = calm
+            if s.t - calm >= 0.25 {
+                let score = flickLobes.meanPeak
+                flickLobes.reset()
+                flickReadyFrom = nil
+                flickCalm = nil
+                rotCalmSince = nil
+                return GestureHit(kind: .flick, t: s.t, score: score)
+            }
+        } else {
+            flickCalm = nil
         }
         return nil
     }
 
-    /// palm down/up/down/up/down: 4 changes of the face's side within 3 s
-    private func palmFlip(_ s: GestureSample) -> GestureHit? {
-        let side: Bool? = s.gz < -0.5 ? true : (s.gz > 0.5 ? false : nil)
-        guard let up = side else { return nil }
-        if let last = flips.last, s.t - last > 1.2 { flips = [] }
-        if let was = faceUp, was != up {
-            flips.append(s.t)
-            if flips.count >= 4, let first = flips.first, s.t - first <= 3 {
-                let score = Double(flips.count) / Swift.max(s.t - first, 0.1)
-                flips = []
-                faceUp = up
-                return GestureHit(kind: .palmFlip, t: s.t, score: score)
+    /// 4 alternating gentle turns of the forearm (1.2-6 rad/s) within 2 s, the arm otherwise calm
+    private func twist2(_ s: GestureSample) -> GestureHit? {
+        if walking { twist.reset(); return nil }
+        let started = twist.feed(s.rx, at: s.t)
+        if twist.count == 0 { twistMaxAccel = 0; return nil }
+        if started && twist.count == 1 { twistMaxAccel = 0 }
+        twistMaxAccel = Swift.max(twistMaxAccel, s.accel)
+        guard twist.count >= 4 else { return nil }
+        defer { twist.reset() }
+        guard twist.span <= 2, (twist.peaks.max() ?? 0) < 6, twistMaxAccel < 0.5 else { return nil }
+        return GestureHit(kind: .twist2, t: s.t, score: twist.meanPeak)
+    }
+
+    /// face up (0.5 s), tilted sideways and still (0.5 s), face up again within 1.5 s
+    private func tiltHold(_ s: GestureSample) -> GestureHit? {
+        let faceUp = s.gz < -0.8
+        let tilted = abs(s.gy) > 0.6 && s.gz > -0.75 && s.gz < 0.3
+        if faceUp {
+            var hit: GestureHit?
+            if let held = tiltHeldAt {
+                tiltHeldAt = nil
+                if s.t - held <= 1.5 { hit = GestureHit(kind: .tiltHold, t: s.t, score: s.t - held) }
             }
+            if faceUpSince == nil || s.t - faceUpLast > 0.05 { faceUpSince = s.t }
+            faceUpLast = s.t
+            faceUpLong = s.t - (faceUpSince ?? s.t) >= 0.5
+            tiltSince = nil
+            return hit
         }
-        faceUp = up
+        if let held = tiltHeldAt {
+            if s.t - held > 1.5 {
+                // held too long: not this gesture; starts over only from face up
+                tiltHeldAt = nil
+                tiltSince = nil
+                faceUpLong = false
+            }
+            return nil
+        }
+        guard tilted else { tiltSince = nil; return nil }
+        guard let since = tiltSince else {
+            // the tilt must start from a calm face-up, left at most 1 s ago
+            if faceUpLong && s.t - faceUpLast <= 1 { tiltSince = s.t }
+            return nil
+        }
+        if s.rotation > 0.5 || s.accel > 0.2 { tiltSince = s.t; return nil }
+        if s.t - since >= 0.5 { tiltHeldAt = s.t }
         return nil
     }
 
-    /// the forearm points up (gravity along -x), still, for 1 s
-    private func armUp(_ s: GestureSample) -> GestureHit? {
-        let up = s.gx < -0.85
-        if !up || s.accel > 0.25 || s.rotation > 1.5 {
-            upSince = nil
-            if s.gx > -0.5 { upLatched = false }
-            return nil
-        }
-        if upLatched { return nil }
-        let since = upSince ?? s.t
-        upSince = since
-        guard s.t - since >= 1.0 else { return nil }
-        upLatched = true
-        upSince = nil
-        return GestureHit(kind: .armUp, t: s.t, score: -s.gx)
-    }
-
-    /// ≥4 alternating pushes along the forearm over 1.5 g within 1.4 s, the arm about level
-    private func doublePunch(_ s: GestureSample) -> GestureHit? {
-        if walking { punch.reset(); return nil }
-        let started = punch.feed(s.ax, at: s.t)
-        if started && punch.count == 1 && abs(s.gx) > 0.6 { punch.reset(); return nil }
-        guard punch.count >= 4 else { return nil }
-        defer { punch.reset() }
-        guard punch.span <= 1.4 else { return nil }
-        return GestureHit(kind: .doublePunch, t: s.t, score: punch.meanPeak)
-    }
-
-    /// the rotation axis across the forearm turns round twice (the hand draws circles), within 4 s
-    private func circles(_ s: GestureSample) -> GestureHit? {
+    /// the turning axis across the forearm goes round about twice (over 0.6 rad/s), the arm otherwise calm, within 5 s
+    private func smallCircles(_ s: GestureSample) -> GestureHit? {
         let m = (s.ry * s.ry + s.rz * s.rz).squareRoot()
-        if m < 1.5 {
+        if m < 0.6 || s.accel > 0.5 {
             if circleLast != nil && s.t - circleLow > 0.3 {
                 circleLast = nil
                 circleAngle = 0
@@ -333,89 +397,42 @@ final class GestureDetector {
         if d > .pi { d -= 2 * .pi }
         if d < -.pi { d += 2 * .pi }
         circleLast = angle
-        if abs(d) > .pi / 2 { circleAngle = 0; circleStart = s.t; return nil }   // a jump, not a smooth turn
-        // turning the other way: start over from here
-        if circleAngle != 0 && (d > 0) != (circleAngle > 0) && abs(d) > 0.05 { circleAngle = 0; circleStart = s.t }
+        if abs(d) > .pi / 3 { circleAngle = 0; circleStart = s.t; return nil }
+        if circleAngle != 0 && (d > 0) != (circleAngle > 0) && abs(d) > 0.03 { circleAngle = 0; circleStart = s.t }
         circleAngle += d
-        if s.t - circleStart > 4 { circleAngle = 0; circleStart = s.t }
-        guard abs(circleAngle) >= 2 * .pi * 1.6 else { return nil }
+        if s.t - circleStart > 5 { circleAngle = 0; circleStart = s.t }
+        guard abs(circleAngle) >= 2 * .pi * 1.8 else { return nil }
         let turns = abs(circleAngle) / (2 * .pi)
         circleAngle = 0
         circleLast = nil
-        return GestureHit(kind: .circles, t: s.t, score: turns)
+        return GestureHit(kind: .smallCircles, t: s.t, score: turns)
     }
 
-    /// ≥4 alternating up/down jolts over 1.5 g within 1.4 s (two chops and their stops)
-    private func doubleChop(_ s: GestureSample) -> GestureHit? {
-        if walking { chop.reset(); return nil }
-        _ = chop.feed(s.vertical, at: s.t)
-        guard chop.count >= 4 else { return nil }
-        defer { chop.reset() }
-        guard chop.span <= 1.4 else { return nil }
-        return GestureHit(kind: .doubleChop, t: s.t, score: chop.meanPeak)
+    // MARK: small pushes
+
+    /// 4 alternating pushes along the forearm (0.25-1.2 g) within 1 s, little rotation
+    private func nudge2(_ s: GestureSample) -> GestureHit? {
+        if walking { nudge.reset(); return nil }
+        let started = nudge.feed(s.ax, at: s.t)
+        if nudge.count == 0 { return nil }
+        if started && nudge.count == 1 { nudgeMax = 0 }
+        nudgeMax = Swift.max(nudgeMax, s.rotation)
+        guard nudge.count >= 4 else { return nil }
+        defer { nudge.reset() }
+        guard nudge.span <= 1, (nudge.peaks.max() ?? 0) < 1.2, nudgeMax < 2 else { return nil }
+        return GestureHit(kind: .nudge2, t: s.t, score: nudge.meanPeak)
     }
 
-    /// arm level and still for 0.5 s, then exactly one turn of the wrist and back (2 lobes over 4 rad/s), then calm
-    private func pointAndTwist(_ s: GestureSample) -> GestureHit? {
-        let level = abs(s.gx) < 0.35
-        let still = s.accel < 0.15 && s.rotation < 0.8
-        if armedAt == nil {
-            if level && still {
-                let since = stillSince ?? s.t
-                stillSince = since
-                if s.t - since >= 0.5 { armedAt = s.t }
-            } else {
-                stillSince = nil
-            }
-            return nil
-        }
-        // armed: wait for the twist
-        if pointTwist.count == 0 && (s.accel > 0.6 || !level) && abs(s.rx) < 4 {
-            armedAt = nil
-            stillSince = nil
-            return nil
-        }
-        _ = pointTwist.feed(s.rx, at: s.t)
-        if pointTwist.count == 0 { return nil }
-        if pointTwist.count > 2 || s.t - (pointTwist.times.first ?? s.t) > 1.2 {
-            pointTwist.reset()
-            armedAt = nil
-            stillSince = nil
-            pointCalm = nil
-            return nil
-        }
-        guard pointTwist.count == 2 else { return nil }
-        if abs(s.rx) < 1.5 {
-            let calm = pointCalm ?? s.t
-            pointCalm = calm
-            if s.t - calm >= 0.3 {
-                let score = pointTwist.meanPeak
-                pointTwist.reset()
-                armedAt = nil
-                stillSince = nil
-                pointCalm = nil
-                return GestureHit(kind: .pointTwist, t: s.t, score: score)
-            }
-        } else {
-            pointCalm = nil
-        }
-        return nil
-    }
-
-    /// ≥6 jolts over 1.5 g within 1.5 s
-    private func armShake(_ s: GestureSample) -> GestureHit? {
-        if walking { shakePeaks = []; return nil }
-        let a = s.accel
-        if !shakeHigh && a > 1.5 {
-            shakeHigh = true
-            shakePeaks.append(s.t)
-            shakePeaks.removeAll { s.t - $0 > 1.5 }
-        } else if shakeHigh && a < 0.8 {
-            shakeHigh = false
-        }
-        shakeMax = Swift.max(shakeMax * 0.98, a)
-        guard shakePeaks.count >= 6 else { return nil }
-        shakePeaks = []
-        return GestureHit(kind: .armShake, t: s.t, score: shakeMax)
+    /// 6 alternating pushes across the wrist (0.25-1.2 g) within 1.5 s
+    private func smallShake(_ s: GestureSample) -> GestureHit? {
+        if walking { shake.reset(); return nil }
+        let started = shake.feed(s.ay, at: s.t)
+        if shake.count == 0 { return nil }
+        if started && shake.count == 1 { shakeMax = 0 }
+        shakeMax = Swift.max(shakeMax, abs(s.ax))
+        guard shake.count >= 6 else { return nil }
+        defer { shake.reset() }
+        guard shake.span <= 1.5, (shake.peaks.max() ?? 0) < 1.2 else { return nil }
+        return GestureHit(kind: .smallShake, t: s.t, score: shake.meanPeak)
     }
 }

@@ -73,6 +73,8 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
     /// the watch is worn so that x points to the elbow: samples are turned for the gesture detector
     private var turnSamples = false
     private var recentGestures: [String] = []
+    /// the last ~12 s at 100 Hz, in the detector's frame: written around every detection and every "missed"
+    private var gestureBuffer: [GestureSample] = []
 
     /// the system's own 50 Hz accelerometer log (kept 3 days, also while the app is not running): fills gaps
     private let sensorRecorder = CMSensorRecorder()
@@ -209,7 +211,11 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
         case ProbeLink.start: start()
         case ProbeLink.stop: break         // always on, like a workout app
         case ProbeLink.ship: shipOpenChunks()
-        default: break
+        default:
+            if command.hasPrefix(ProbeLink.missedPrefix) {
+                let kind = String(command.dropFirst(ProbeLink.missedPrefix.count))
+                queue.async { self.missed(kind) }
+            }
         }
         var reply: [String: Any] = [ProbeLink.runningKey: running]
         if let s = startedAt { reply[ProbeLink.sinceKey] = s.timeIntervalSince1970 }
@@ -333,7 +339,7 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
             note("Device motion: not available")
             return
         }
-        motion.deviceMotionUpdateInterval = 1.0 / 50
+        motion.deviceMotionUpdateInterval = 1.0 / 100      // 100 Hz for the gestures; the file keeps every 2nd (50 Hz)
         let frames = CMMotionManager.availableAttitudeReferenceFrames()
         let frame: CMAttitudeReferenceFrame
         if frames.contains(.xMagneticNorthZVertical) {
@@ -356,11 +362,18 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
     /// runs on queue
     private func handleMotion(_ d: CMDeviceMotion) {
         motionSamples += 1
-        if motionSamples % 3000 == 0 {
+        if motionSamples % 6000 == 0 {
             bootOffset = Date().timeIntervalSince1970 - ProcessInfo.processInfo.systemUptime
         }
         let t = unixTime(d.timestamp)
         let a = d.userAcceleration, g = d.gravity, r = d.rotationRate
+
+        var sample = GestureSample(t: t, ax: a.x, ay: a.y, az: a.z, gx: g.x, gy: g.y, gz: g.z, rx: r.x, ry: r.y, rz: r.z)
+        if turnSamples { sample = sample.turned() }
+        gestureBuffer.append(sample)
+        if gestureBuffer.count > 1500 { gestureBuffer.removeFirst(gestureBuffer.count - 1200) }
+        if let hit = gestures.feed(sample) { gestureFired(hit) }
+        guard motionSamples % 2 == 0 else { return }       // the file and the snapshot: 50 Hz
         let q = d.attitude.quaternion
         let m = d.magneticField
         var parts: [String] = [RecordingFormat.unix(t)]
@@ -375,10 +388,6 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
         parts.append(String(format: "%.2f", m.field.z))
         parts.append(String(Int(m.accuracy.rawValue)))
         write(ProbeFormat.motion, parts.joined(separator: ","), at: t)
-
-        var sample = GestureSample(t: t, ax: a.x, ay: a.y, az: a.z, gx: g.x, gy: g.y, gz: g.z, rx: r.x, ry: r.y, rz: r.z)
-        if turnSamples { sample = sample.turned() }
-        if let hit = gestures.feed(sample) { gestureFired(hit) }
 
         let tx = a.x + g.x, ty = a.y + g.y, tz = a.z + g.z
         let magnitude = (tx * tx + ty * ty + tz * tz).squareRoot()
@@ -408,6 +417,22 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
 
     // MARK: gestures (gesture lab)
 
+    /// the iPhone says: I did this gesture and nothing fired; keep what the sensors saw (runs on queue)
+    private func missed(_ kind: String) {
+        event("gesture missed", kind)
+        writeSnippet("missed:\(kind)", seconds: 12)
+    }
+
+    /// the last `seconds` of 100 Hz motion into the gesture stream, labeled (runs on queue)
+    private func writeSnippet(_ label: String, seconds: Double) {
+        guard let end = gestureBuffer.last?.t else { return }
+        let lines = gestureBuffer.filter { $0.t >= end - seconds }.map { s in
+            [RecordingFormat.unix(s.t), label] + [s.ax, s.ay, s.az, s.gx, s.gy, s.gz, s.rx, s.ry, s.rz].map { Self.f($0) }
+        }
+        for parts in lines { write(ProbeFormat.gesture, parts.joined(separator: ","), at: end) }
+        files[ProbeFormat.gesture]?.flush()
+    }
+
     /// Apple's double tap (finger pinch) reached the app's button (main thread)
     func systemDoubleTap() {
         let hit = GestureHit(kind: .systemDoubleTap, t: Date().timeIntervalSince1970, score: 1)
@@ -420,6 +445,7 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
         if recentGestures.count > 30 { recentGestures.removeFirst(recentGestures.count - 30) }
         latest["gesture.last"] = hit.kind.title
         event("gesture", "\(hit.kind.rawValue) score \(String(format: "%.2f", hit.score))")
+        writeSnippet("hit:\(hit.kind.rawValue)", seconds: 4)
         let codes = recentGestures
         DispatchQueue.main.async {
             self.lastGesture = hit

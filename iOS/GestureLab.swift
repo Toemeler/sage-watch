@@ -58,6 +58,7 @@ final class GestureLab: ObservableObject {
         let t = Date().timeIntervalSince1970
         misses[kind, default: []].append(t)
         append(["type": "missed", "kind": kind.rawValue, "t": t])
+        ProbeStore.shared.send(ProbeLink.missedPrefix + kind.rawValue)      // the watch keeps the last 12 s of motion
     }
 
     func undoMissed(_ kind: GestureKind) {
