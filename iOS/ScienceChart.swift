@@ -103,6 +103,68 @@ enum SeriesWindow {
         return (points, stats)
     }
 
+    /// centered moving average over `width` seconds (each output sample: the mean of all samples within ±width/2),
+    /// for the samples of the window [a, b] and one neighbour on each side
+    static func movingAverage(_ s: TimeSeries, width w: Double, from a: Double, to b: Double) -> TimeSeries {
+        var out = TimeSeries()
+        guard w > 0, !s.t.isEmpty, b > a else { return out }
+        let half = w / 2
+        let first = max(0, lowerBound(s.t, a) - 1)
+        let last = min(s.t.count, lowerBound(s.t, b) + 1)
+        guard first < last else { return out }
+        out.t.reserveCapacity(last - first)
+        out.v.reserveCapacity(last - first)
+        var lo = lowerBound(s.t, s.t[first] - half), hi = lo      // the samples in the window: lo..<hi
+        var sum = 0.0, n = 0
+        for i in first..<last {
+            let t = s.t[i]
+            while hi < s.t.count && s.t[hi] <= t + half {
+                if s.v[hi].isFinite { sum += s.v[hi]; n += 1 }
+                hi += 1
+            }
+            while lo < hi && s.t[lo] < t - half {
+                if s.v[lo].isFinite { sum -= s.v[lo]; n -= 1 }
+                lo += 1
+            }
+            if n > 0 {
+                out.t.append(t)
+                out.v.append(sum / Double(n))
+            }
+        }
+        return out
+    }
+
+    /// the mean per interval of `width` seconds, on the local clock (5 min: 12:00, 12:05, ...), at each interval's middle
+    static func intervalMean(_ s: TimeSeries, width w: Double, from a: Double, to b: Double,
+                             utcOffset: Double = Double(TimeZone.current.secondsFromGMT())) -> TimeSeries {
+        var out = TimeSeries()
+        guard w > 0, !s.t.isEmpty, b > a else { return out }
+        let start = lowerBound(s.t, floor((a + utcOffset) / w) * w - utcOffset)
+        let end = lowerBound(s.t, (floor((b + utcOffset) / w) + 1) * w - utcOffset)
+        var bin = Double.nan
+        var sum = 0.0, n = 0
+        func flush() {
+            guard n > 0 else { return }
+            out.t.append((bin + 0.5) * w - utcOffset)
+            out.v.append(sum / Double(n))
+        }
+        for i in start..<max(start, end) {
+            let v = s.v[i]
+            guard v.isFinite else { continue }
+            let k = floor((s.t[i] + utcOffset) / w)
+            if k != bin {
+                flush()
+                bin = k
+                sum = 0
+                n = 0
+            }
+            sum += v
+            n += 1
+        }
+        flush()
+        return out
+    }
+
     /// the sample nearest to time `x`
     static func nearest(_ s: TimeSeries, _ x: Double) -> Int? {
         guard !s.t.isEmpty else { return nil }
@@ -139,8 +201,20 @@ struct ScienceChart: View {
     @State private var yWindow: ClosedRange<Double>?        // nil: fit to the visible data
     @State private var cursorT: Double?
     @State private var gestureStart: (x: ClosedRange<Double>, y: ClosedRange<Double>)?
+    @AppStorage("chart.smoothing") private var smoothingCode = "off"
+    @AppStorage("chart.showRaw") private var showRaw = true
 
     private let buckets = 500
+
+    private var smoothing: Smoothing { Smoothing(code: smoothingCode) }
+
+    private func smoothed(_ x: ClosedRange<Double>) -> TimeSeries? {
+        switch smoothing {
+        case .off: return nil
+        case .moving(let w): return SeriesWindow.movingAverage(series, width: w, from: x.lowerBound, to: x.upperBound)
+        case .interval(let w): return SeriesWindow.intervalMean(series, width: w, from: x.lowerBound, to: x.upperBound)
+        }
+    }
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: live ? 1 : 3600)) { tl in
@@ -151,9 +225,13 @@ struct ScienceChart: View {
     private func content(now: Double) -> some View {
         let x = currentX(now: now)
         let (points, stats) = SeriesWindow.cut(series, from: x.lowerBound, to: x.upperBound, buckets: buckets)
-        let y = yWindow ?? SeriesWindow.padded(stats.n > 0 ? stats.min : 0, stats.n > 0 ? stats.max : 1)
+        let avgSeries = smoothed(x)
+        let (avgPoints, avgStats) = avgSeries.map { SeriesWindow.cut($0, from: x.lowerBound, to: x.upperBound, buckets: buckets) }
+            ?? ([], WindowStats())
+        let fit = (avgSeries != nil && !showRaw && avgStats.n > 0) ? avgStats : stats
+        let y = yWindow ?? SeriesWindow.padded(fit.n > 0 ? fit.min : 0, fit.n > 0 ? fit.max : 1)
         return VStack(alignment: .leading, spacing: 8) {
-            header(stats)
+            header(stats, avg: avgSeries, avgStats: avgStats)
             Picker("Range", selection: Binding(get: { preset }, set: { p in
                 preset = p
                 xWindow = nil
@@ -163,7 +241,8 @@ struct ScienceChart: View {
                 ForEach(presets) { p in Text(p.label).tag(p) }
             }
             .pickerStyle(.segmented)
-            plot(points: points, x: x, y: y)
+            smoothingMenu
+            plot(points: showRaw || avgSeries == nil ? points : [], avg: avgPoints, x: x, y: y)
                 .frame(minHeight: 260)
             statsGrid(stats, x: x)
             Text("Pinch sideways: time · up-down: values · drag: pan · hold: read values · double-tap: reset")
@@ -190,21 +269,61 @@ struct ScienceChart: View {
 
     // MARK: pieces
 
-    private func header(_ stats: WindowStats) -> some View {
+    private func header(_ stats: WindowStats, avg: TimeSeries?, avgStats: WindowStats) -> some View {
         HStack(alignment: .firstTextBaseline) {
             Text(title).font(.headline)
             Text(unit.isEmpty ? "" : "[\(unit)]").font(.subheadline).foregroundStyle(.secondary)
             Spacer()
             if let c = cursorT, let i = SeriesWindow.nearest(series, c) {
-                Text("\(Self.timeLabel(series.t[i])) · \(Self.num(series.v[i]))")
+                let a = avg.flatMap { s in SeriesWindow.nearest(s, c).map { s.v[$0] } }
+                Text("\(Self.timeLabel(series.t[i])) · \(Self.num(series.v[i]))" + (a.map { " · avg \(Self.num($0))" } ?? ""))
                     .font(.system(.caption, design: .monospaced))
             } else if let last = stats.last {
-                Text(Self.num(last)).font(.system(.title3, design: .monospaced))
+                VStack(alignment: .trailing, spacing: 0) {
+                    Text(Self.num(last)).font(.system(.title3, design: .monospaced))
+                    if let a = avgStats.last {
+                        Text("avg \(Self.num(a))").font(.system(.caption, design: .monospaced)).foregroundStyle(.orange)
+                    }
+                }
             }
         }
     }
 
-    private func plot(points: [ProbePoint], x: ClosedRange<Double>, y: ClosedRange<Double>) -> some View {
+    /// raw values, a moving average, or the mean per interval
+    private var smoothingMenu: some View {
+        Menu {
+            Picker("Smoothing", selection: $smoothingCode) {
+                Text("Raw values only").tag(Smoothing.off.code)
+                Section("Moving average (centered)") {
+                    ForEach(Smoothing.movingWidths, id: \.self) { w in
+                        Text(Smoothing.name(w)).tag(Smoothing.moving(w).code)
+                    }
+                }
+                Section("Average per interval") {
+                    ForEach(Smoothing.intervalWidths, id: \.self) { w in
+                        Text(Smoothing.name(w)).tag(Smoothing.interval(w).code)
+                    }
+                }
+            }
+            if smoothing != .off {
+                Toggle("Show raw values too", isOn: $showRaw)
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "waveform.path")
+                Text(smoothing.label)
+                if smoothing != .off && showRaw { Text("+ raw").foregroundStyle(.secondary) }
+                Image(systemName: "chevron.up.chevron.down").imageScale(.small)
+            }
+            .font(.caption)
+        }
+    }
+
+    private func plot(points: [ProbePoint], avg: [ProbePoint], x: ClosedRange<Double>, y: ClosedRange<Double>) -> some View {
+        let smoothingOn = smoothing != .off
+        let rawColor: Color = smoothingOn ? Color.secondary.opacity(0.45) : Color.accentColor
+        var avgDots = false
+        if case .interval = smoothing { avgDots = avg.count < 200 }
         let xDates = Date(timeIntervalSince1970: x.lowerBound)...Date(timeIntervalSince1970: x.upperBound)
         let format = Self.axisFormat(span: x.upperBound - x.lowerBound)
         let cursor: ProbePoint? = cursorT.flatMap { c in
@@ -212,15 +331,27 @@ struct ScienceChart: View {
         }
         return Chart {
             ForEach(points) { p in
-                LineMark(x: .value("Time", p.t), y: .value("Value", p.v))
+                LineMark(x: .value("Time", p.t), y: .value("Value", p.v), series: .value("Line", "raw"))
                     .lineStyle(StrokeStyle(lineWidth: 1.1))
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(rawColor)
             }
             if points.count < 120 {
                 ForEach(points) { p in
                     PointMark(x: .value("Time", p.t), y: .value("Value", p.v))
                         .symbolSize(10)
-                        .foregroundStyle(Color.accentColor)
+                        .foregroundStyle(rawColor)
+                }
+            }
+            ForEach(avg) { p in
+                LineMark(x: .value("Time", p.t), y: .value("Average", p.v), series: .value("Line", "avg"))
+                    .lineStyle(StrokeStyle(lineWidth: 2))
+                    .foregroundStyle(Color.orange)
+            }
+            if avgDots {
+                ForEach(avg) { p in
+                    PointMark(x: .value("Time", p.t), y: .value("Average", p.v))
+                        .symbolSize(18)
+                        .foregroundStyle(Color.orange)
                 }
             }
             if let c = cursor {
@@ -232,7 +363,7 @@ struct ScienceChart: View {
                     .foregroundStyle(.secondary)
                 PointMark(x: .value("Time", c.t), y: .value("Value", c.v))
                     .symbolSize(40)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(.red)
             }
         }
         .chartXScale(domain: xDates)
@@ -406,6 +537,52 @@ struct ChartPreset: Identifiable, Hashable {
         ChartPreset(label: "1m", seconds: 60), ChartPreset(label: "5m", seconds: 300),
         ChartPreset(label: "15m", seconds: 900), ChartPreset(label: "1h", seconds: 3600), .all
     ]
+}
+
+/// How a chart smooths: not at all, a centered moving average, or the mean per interval (all widths in seconds).
+enum Smoothing: Hashable {
+    case off
+    case moving(Double)
+    case interval(Double)
+
+    static let movingWidths: [Double] = [5, 30, 60, 300, 900, 3600]
+    static let intervalWidths: [Double] = [60, 300, 900, 3600, 86_400]
+
+    /// stored as "off", "ma:60", "iv:300"
+    init(code: String) {
+        let parts = code.split(separator: ":").map(String.init)
+        let w = parts.count == 2 ? Double(parts[1]) ?? 0 : 0
+        if w > 0 && parts[0] == "ma" {
+            self = .moving(w)
+        } else if w > 0 && parts[0] == "iv" {
+            self = .interval(w)
+        } else {
+            self = .off
+        }
+    }
+
+    var code: String {
+        switch self {
+        case .off: return "off"
+        case .moving(let w): return "ma:\(Int(w))"
+        case .interval(let w): return "iv:\(Int(w))"
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .off: return "Raw"
+        case .moving(let w): return "Moving avg \(Self.name(w))"
+        case .interval(let w): return "Avg per \(Self.name(w))"
+        }
+    }
+
+    static func name(_ s: Double) -> String {
+        if s >= 86_400 { return "\(Int(s / 86_400)) d" }
+        if s >= 3600 { return "\(Int(s / 3600)) h" }
+        if s >= 60 { return "\(Int(s / 60)) min" }
+        return "\(Int(s)) s"
+    }
 }
 
 private extension Double {

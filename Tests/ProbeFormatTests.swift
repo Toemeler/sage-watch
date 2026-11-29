@@ -91,6 +91,25 @@ final class ProbeFormatTests: XCTestCase {
         XCTAssertEqual(SeriesWindow.padded(5, 5).contains(5), true)
     }
 
+    func testMovingAverageAndIntervalMean() {
+        var s = TimeSeries()
+        for i in 0..<10 { s.t.append(Double(i)); s.v.append(Double(i)) }
+        // centered, 2 s wide: t-1, t, t+1 -> the value itself inside, half windows at the edges
+        let ma = SeriesWindow.movingAverage(s, width: 2, from: 0, to: 9)
+        XCTAssertEqual(ma.t, s.t)
+        XCTAssertEqual(ma.v[0], 0.5)
+        XCTAssertEqual(ma.v[5], 5)
+        XCTAssertEqual(ma.v[9], 8.5)
+        // per 5 s: [0,5) -> 2 at 2.5, [5,10) -> 7 at 7.5
+        let iv = SeriesWindow.intervalMean(s, width: 5, from: 0, to: 9, utcOffset: 0)
+        XCTAssertEqual(iv.t, [2.5, 7.5])
+        XCTAssertEqual(iv.v, [2, 7])
+        XCTAssertEqual(Smoothing(code: Smoothing.moving(300).code), .moving(300))
+        XCTAssertEqual(Smoothing(code: Smoothing.interval(3600).code), .interval(3600))
+        XCTAssertEqual(Smoothing(code: "junk"), .off)
+        XCTAssertEqual(Smoothing.interval(86_400).label, "Avg per 1 d")
+    }
+
     func testZipExportSplitsBelowTheLimit() throws {
         let fm = FileManager.default
         let dir = fm.temporaryDirectory.appendingPathComponent("zip-test-\(UUID().uuidString)")
