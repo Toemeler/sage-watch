@@ -166,7 +166,8 @@ final class GestureDetector {
     private var tapPeak = 0.0
     private var taps: [(t: Double, peak: Double)] = []
     private var busySince: Double?
-    private var lastMoving = -Double.infinity
+    /// moments the arm was moving (not just a jolt), the last 3 s
+    private var moves: [Double] = []
     // flick
     private var flickLobes = LobeCounter(threshold: 3.5, maxPause: 0.3)
     private var rotCalmSince: Double?
@@ -224,8 +225,9 @@ final class GestureDetector {
 
     // MARK: taps
 
-    /// jolts shorter than 80 ms (jerk over 5x the resting noise), the arm still around them; 0.5 s after the last
-    /// one: 1 strong = snap, 2 soft = pinch x2, 2 strong = tap on the watch, 3 = pinch x3
+    /// jolts shorter than 120 ms (jerk over 5x the resting noise), the arm still from 0.3 s before the first until
+    /// just after the last (moving the arm away afterwards is fine); 0.5 s after the last one: 1 strong = snap,
+    /// 2 = pinch x2 (2 very strong = tap on the watch), 3 = pinch x3
     private func taps(_ s: GestureSample) -> GestureHit? {
         guard let p = prev else { return nil }
         let dx = s.ax - p.ax, dy = s.ay - p.ay, dz = s.az - p.az
@@ -236,7 +238,7 @@ final class GestureDetector {
         if s.rotation > 0.7 || s.accel > 0.2 {
             let since = busySince ?? s.t
             busySince = since
-            if s.t - since > 0.08 { lastMoving = s.t }
+            if s.t - since > 0.08 { moved(s.t) }
         } else {
             busySince = nil
         }
@@ -245,9 +247,9 @@ final class GestureDetector {
             tapPeak = Swift.max(tapPeak, j)
             if j < threshold * 0.5 {
                 tapStart = nil
-                if s.t - start > 0.08 {
+                if s.t - start > 0.12 {
                     taps = []                                   // a push, not a tap
-                    lastMoving = s.t
+                    moved(s.t)
                 } else if let last = taps.last, start - last.t < 0.1 {
                     taps[taps.count - 1].peak = Swift.max(last.peak, tapPeak)   // ringing of the same tap
                 } else {
@@ -264,19 +266,25 @@ final class GestureDetector {
         guard let first = taps.first, let last = taps.last, tapStart == nil, s.t - last.t > 0.5 else { return nil }
         let found = taps
         taps = []
-        // still from 0.4 s before the first tap until now
-        guard lastMoving < first.t - 0.4 else { return nil }
+        // still from 0.3 s before the first tap until just after the last
+        guard !moves.contains(where: { $0 >= first.t - 0.3 && $0 <= last.t + 0.1 }) else { return nil }
         for i in found.indices.dropFirst() {
             let gap = found[i].t - found[i - 1].t
-            if gap < 0.1 || gap > 0.55 { return nil }
+            if gap < 0.1 || gap > 0.5 { return nil }
         }
         let strongest = found.map(\.peak).max() ?? 0
         switch found.count {
         case 1: return strongest >= 0.35 ? GestureHit(kind: .snap, t: s.t, score: strongest) : nil
-        case 2: return GestureHit(kind: strongest < 0.3 ? .pinch2 : .watchTap2, t: s.t, score: strongest)
+        case 2: return GestureHit(kind: strongest < 0.8 ? .pinch2 : .watchTap2, t: s.t, score: strongest)
         case 3: return GestureHit(kind: .pinch3, t: s.t, score: strongest)
         default: return nil
         }
+    }
+
+    private func moved(_ t: Double) {
+        if let last = moves.last, t - last < 0.02 { return }
+        moves.append(t)
+        if let first = moves.first, t - first > 3 { moves.removeAll { t - $0 > 3 } }
     }
 
     // MARK: rotations

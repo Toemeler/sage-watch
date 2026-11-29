@@ -26,6 +26,20 @@ final class GestureLab: ObservableObject {
     @Published private(set) var misses: [GestureKind: [Double]] = [:]
     @Published private(set) var verdicts: [GestureKind: String] = [:]
 
+    /// one lamp switch the watch asked for (or the test button)
+    struct LampEvent: Identifiable {
+        let id = UUID()
+        let t: Double
+        let reason: String
+        let ok: Bool
+        let on: Bool
+        let count: Int
+        let total: Int
+        let ms: Int
+        let error: String?
+    }
+    @Published private(set) var lampLog: [LampEvent] = []        // newest last
+
     static var file: URL { ProbeStore.logRoot.appendingPathComponent("gestures.jsonl") }
 
     private init() {
@@ -72,6 +86,23 @@ final class GestureLab: ObservableObject {
         append(["type": "verdict", "kind": kind.rawValue, "value": next, "t": Date().timeIntervalSince1970])
     }
 
+    func lampSwitched(reason: String, reply: [String: Any]) {
+        let e = LampEvent(t: Date().timeIntervalSince1970, reason: reason,
+                          ok: reply[LampLink.okKey] as? Bool ?? false, on: reply[LampLink.onKey] as? Bool ?? false,
+                          count: reply[LampLink.countKey] as? Int ?? 0, total: reply[LampLink.totalKey] as? Int ?? 0,
+                          ms: reply[LampLink.msKey] as? Int ?? 0, error: reply[LampLink.errorKey] as? String)
+        add(e)
+        var o: [String: Any] = ["type": "lamp", "kind": reason, "t": e.t, "ok": e.ok, "on": e.on,
+                                "count": e.count, "total": e.total, "ms": e.ms]
+        if let err = e.error { o["error"] = err }
+        append(o)
+    }
+
+    private func add(_ e: LampEvent) {
+        lampLog.append(e)
+        if lampLog.count > 100 { lampLog.removeFirst(lampLog.count - 100) }
+    }
+
     func tally(_ kind: GestureKind) -> Tally {
         var t = Tally()
         for d in detections where d.kind == kind {
@@ -106,8 +137,14 @@ final class GestureLab: ObservableObject {
         for line in text.split(separator: "\n") {
             guard let data = line.data(using: .utf8),
                   let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let type = o["type"] as? String,
-                  let kind = GestureKind(rawValue: o["kind"] as? String ?? "") else { continue }
+                  let type = o["type"] as? String else { continue }
+            if type == "lamp" {
+                add(LampEvent(t: o["t"] as? Double ?? 0, reason: o["kind"] as? String ?? "", ok: o["ok"] as? Bool ?? false,
+                              on: o["on"] as? Bool ?? false, count: o["count"] as? Int ?? 0, total: o["total"] as? Int ?? 0,
+                              ms: o["ms"] as? Int ?? 0, error: o["error"] as? String))
+                continue
+            }
+            guard let kind = GestureKind(rawValue: o["kind"] as? String ?? "") else { continue }
             let t = o["t"] as? Double ?? 0
             switch type {
             case "detected":
@@ -142,6 +179,7 @@ struct GestureLabView: View {
                 Text("Do a gesture: the watch buzzes and shows its name when it detects one. Below, mark each detection ✓ (you did it) or ✗ (it fired by itself). Did it and nothing happened? Tap \"Missed\" on that gesture. Rate each one 👍 or 👎.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
+            LampSection()
             Section("Detections") {
                 if lab.detections.isEmpty {
                     Text("None yet. The watch must be near and the probe running.").foregroundStyle(.secondary)
@@ -204,5 +242,52 @@ struct GestureLabView: View {
             }
         }
         .padding(.vertical, 2)
+    }
+}
+
+/// The lamp: Pinch ×2 (and Apple's double tap) switch it from the watch; a test switch here; the last switches.
+private struct LampSection: View {
+    @ObservedObject private var lab = GestureLab.shared
+    @State private var reach: String?
+    @State private var busy = false
+
+    var body: some View {
+        Section {
+            HStack {
+                Text(reach ?? "Lamp: not checked yet").font(.subheadline)
+                Spacer()
+                Button("Check") { Task { await check() } }.buttonStyle(.bordered).disabled(busy)
+                Button("Switch") {
+                    Task {
+                        busy = true
+                        let r = await LampSwitcher.shared.toggle(id: UUID().uuidString)
+                        lab.lampSwitched(reason: "test button", reply: r)
+                        busy = false
+                    }
+                }
+                .buttonStyle(.borderedProminent).disabled(busy)
+            }
+            ForEach(Array(lab.lampLog.suffix(8).reversed())) { e in
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("\(e.ok ? (e.on ? "On" : "Off") : "Failed") · \(e.reason) · \(e.count)/\(e.total) bulbs · \(e.ms) ms")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(e.ok && e.error == nil ? Color.primary : Color.orange)
+                    Text(Date(timeIntervalSince1970: e.t).formatted(date: .omitted, time: .standard) + (e.error.map { " · \($0)" } ?? ""))
+                        .font(.caption2).foregroundStyle(.secondary)
+                }
+            }
+        } header: {
+            Text("Lamp")
+        } footer: {
+            Text("Pinch ×2 (and Apple's double tap) switch the WiZ lamps: the watch taps once when it sees the gesture, then rises (on) or falls (off) when the lamps confirmed, or buzzes three times if they could not be reached. It keeps trying for 10 s. The iPhone must be near the watch and on the home Wi-Fi.")
+        }
+        .task { await check() }
+    }
+
+    private func check() async {
+        busy = true
+        let s = await WizClient.status()
+        reach = s.count == 0 ? "Lamp not reachable" : "\(s.count) of \(WizClient.bulbs.count) bulbs · \(s.on ? "on" : "off")"
+        busy = false
     }
 }

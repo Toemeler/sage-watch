@@ -33,6 +33,7 @@ targets:
         UIUserInterfaceStyle: Dark
         NSHealthShareUsageDescription: The watch's data probe reads every Health type the watch records, for testing. Nothing leaves your devices.
         NSHealthUpdateUsageDescription: The watch probe runs as a Mind & Body workout session to keep recording; it is discarded and never saved to Health.
+        NSLocalNetworkUsageDescription: Sage Data switches your WiZ lamps on your home network when the watch detects the lamp gesture.
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
     settings:

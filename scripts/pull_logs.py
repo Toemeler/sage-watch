@@ -59,13 +59,15 @@ async def walk(afc, top):
     return out
 
 
-async def pull(lockdown, folders, dest):
+async def pull(lockdown, folders, dest, match=None):
     bundle = await sage_bundle(lockdown)
     afc = await HouseArrestService.create(lockdown, bundle, documents_only=True)
     copied, skipped, total = 0, 0, 0
     try:
         for folder in folders:
             for remote, size in await walk(afc, f"/Documents/{folder}"):
+                if match and not any(m in remote for m in match):
+                    continue
                 local = dest / Path(remote.removeprefix("/Documents/"))
                 if local.exists() and local.stat().st_size == size:
                     skipped += 1
@@ -91,19 +93,20 @@ async def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--only", choices=["ProbeLive", "Recordings"])
     ap.add_argument("--out", default=str(ROOT / "out" / "phone"))
+    ap.add_argument("--match", nargs="*", help="only files whose path contains one of these (e.g. gesture)")
     args = ap.parse_args()
     folders = [args.only] if args.only else ["ProbeLive", "Recordings"]
     dest = Path(args.out)
     try:
         lockdown = await ipad_layout.connect(PHONE)
         print("via USB")
-        await pull(lockdown, folders, dest)
+        await pull(lockdown, folders, dest, args.match)
         return
     except ConnectionError:
         pass
     print("via Wi-Fi")
     async with ipad_wifi.tunnel(PHONE, UDID) as rsd:
-        await pull(rsd, folders, dest)
+        await pull(rsd, folders, dest, args.match)
 
 
 if __name__ == "__main__":

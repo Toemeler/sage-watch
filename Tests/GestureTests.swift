@@ -35,10 +35,20 @@ final class GestureTests: XCTestCase {
     func testPinches() {
         XCTAssertEqual(run(jolts([100, 125], size: 0.12)), [.pinch2])
         XCTAssertEqual(run(jolts([100, 125, 150], size: 0.12)), [.pinch3])
-        XCTAssertEqual(run(jolts([100, 125], size: 0.6)), [.watchTap2])
+        XCTAssertEqual(run(jolts([100, 125], size: 0.6)), [.pinch2])                  // a firm pinch is still a pinch
+        XCTAssertEqual(run(jolts([100, 125], size: 1.0)), [.watchTap2])
         XCTAssertEqual(run(jolts([100], size: 0.6)), [.snap])
         XCTAssertEqual(run(jolts([100], size: 0.12)), [])                         // one soft jolt: nothing
         XCTAssertEqual(run(jolts([100, 180], size: 0.12)), [])                    // too far apart
+    }
+
+    func testPinchThenMovingAwayStillCounts() {
+        let s = samples(3) { dt, s in
+            let n = Int((dt * 100).rounded())
+            if n == 100 || n == 125 { s.az = 0.12 }
+            if n >= 160 { s.rx = 2 }                                              // lowering the arm right after
+        }
+        XCTAssertEqual(run(s).first, .pinch2)
     }
 
     func testPinchWhileMovingIsNothing() {
