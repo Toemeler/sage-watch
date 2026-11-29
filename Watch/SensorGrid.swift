@@ -38,22 +38,21 @@ struct SensorGrid: View {
         Dot(id: "iPhone", key: "iphone", window: nil)
     ]
 
-    private let columns: [GridItem] = Array(repeating: GridItem(.flexible(), spacing: 2), count: 5)
+    private let perRow = 5
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { tl in
-            ScrollView {
-                VStack(spacing: 6) {
+            GeometryReader { geo in
+                let h = geo.size.height
+                VStack(spacing: h * 0.035) {
                     header(tl.date)
-                    gestureRow(tl.date)
-                    LampButtons()
-                    LazyVGrid(columns: columns, spacing: 5) {
-                        ForEach(Self.dots) { dot in
-                            cell(dot, ok: working(dot, now: tl.date))
-                        }
-                    }
+                        .frame(height: h * 0.2)
+                    LampButton()
+                        .frame(height: h * 0.24)
+                    grid(tl.date)
+                        .frame(maxHeight: .infinity)
                 }
-                .padding(.horizontal, 2)
+                .frame(width: geo.size.width, height: h)
             }
         }
         // the system time in the top-right corner is hidden: the app shows its own, larger clock
@@ -61,63 +60,55 @@ struct SensorGrid: View {
         ._statusBarHidden(true)
     }
 
-    /// the time and the battery
+    /// the time and the battery, filling the top
     private func header(_ now: Date) -> some View {
         let device = WKInterfaceDevice.current()
         device.isBatteryMonitoringEnabled = true
         let level: Float = device.batteryLevel
         let percent: String = level >= 0 ? "\(Int((level * 100).rounded())) %" : "– %"
         let charging: Bool = device.batteryState == .charging || device.batteryState == .full
-        return HStack(alignment: .firstTextBaseline) {
+        return HStack(alignment: .firstTextBaseline, spacing: 6) {
             Text(now.formatted(date: .omitted, time: .shortened))
-                .font(.system(size: 44, weight: .semibold, design: .rounded))
+                .font(.system(size: 60, weight: .semibold, design: .rounded))
                 .monospacedDigit()
                 .lineLimit(1)
-                .minimumScaleFactor(0.6)
-            Spacer()
+                .minimumScaleFactor(0.3)
+            Spacer(minLength: 2)
             Text(charging ? "⚡︎\(percent)" : percent)
-                .font(.system(size: 15, weight: .medium, design: .rounded))
+                .font(.system(size: 22, weight: .medium, design: .rounded))
                 .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
                 .foregroundStyle(level >= 0 && level < 0.2 && !charging ? Color.red : Color.secondary)
         }
         .padding(.horizontal, 4)
     }
 
-    /// gesture lab: the newest gesture for a few seconds, and the button Apple's double tap presses
-    private func gestureRow(_ now: Date) -> some View {
-        let recent = probe.lastGesture.flatMap { g in now.timeIntervalSince1970 - g.t < 4 ? g : nil }
-        let lampNews = lamp.resultAt.flatMap { now.timeIntervalSince($0) < 5 ? lamp.result : nil }
-        return HStack(spacing: 4) {
-            if let news = lampNews {
-                Text(news)
-                    .font(.system(size: 13, weight: .semibold, design: .rounded))
-                    .foregroundStyle(lamp.resultOK ? Color.yellow : Color.red)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.6)
-            } else if let g = recent {
-                Text(g.kind.title)
-                    .font(.system(size: 13, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.green)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.6)
-            } else {
-                Text("Gestures: \(probe.gestureCount)")
-                    .font(.system(size: 11, design: .rounded))
-                    .foregroundStyle(.secondary)
+    /// every source as a dot, rows spread evenly over the rest of the screen
+    private func grid(_ now: Date) -> some View {
+        let rows = stride(from: 0, to: Self.dots.count, by: perRow).map { Array(Self.dots[$0..<min($0 + perRow, Self.dots.count)]) }
+        return VStack(spacing: 0) {
+            ForEach(rows.indices, id: \.self) { r in
+                HStack(spacing: 0) {
+                    ForEach(rows[r]) { dot in
+                        cell(dot, ok: working(dot, now: now))
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                    ForEach(0..<(perRow - rows[r].count), id: \.self) { _ in
+                        Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                }
             }
-            Spacer(minLength: 2)
-            DoubleTapButton()
         }
-        .padding(.horizontal, 4)
     }
 
     private func cell(_ dot: Dot, ok: Bool) -> some View {
         VStack(spacing: 1) {
             Circle()
                 .fill(ok ? Color.green : Color.red)
-                .frame(width: 10, height: 10)
+                .frame(width: 11, height: 11)
             Text(dot.id)
-                .font(.system(size: 8))
+                .font(.system(size: 9))
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
                 .foregroundStyle(.secondary)
@@ -147,50 +138,38 @@ struct SensorGrid: View {
     }
 }
 
-/// Pressed by Apple's double tap (thumb and index finger, twice) while the app is on screen.
-private struct DoubleTapButton: View {
-    var body: some View {
-        let button = Button {
-            DataProbe.shared.systemDoubleTap()
-        } label: {
-            Text("2×tap").font(.system(size: 11, weight: .medium))
-        }
-        .buttonStyle(.bordered)
-        .controlSize(.mini)
-        if #available(watchOS 11.0, *) {
-            button.handGestureShortcut(.primaryAction)
-        } else {
-            button
-        }
-    }
-}
-
-/// Direct control of Tom's lamp (only the watch's own bulbs; the others are left alone): on when off, else off.
-/// Silent; the result shows above.
-private struct LampButtons: View {
+/// Tom's lamp: one big button (only the watch's own lamp; the others are left alone). Apple's double tap
+/// (thumb and index finger, twice) presses it while the app is on screen. Silent; it shows "Tom on / off / failed".
+private struct LampButton: View {
     @ObservedObject private var lamp = LampSwitch.shared
 
     var body: some View {
-        HStack(spacing: 3) {
-            ForEach(Lamp.mine, id: \.self) { ip in
-                button(lamp.names[ip] ?? Lamp.name(ip), ip)
+        TimelineView(.periodic(from: .now, by: 1)) { tl in
+            let ip = Lamp.mine[0]
+            let name = lamp.names[ip] ?? Lamp.name(ip)
+            let news = lamp.resultAt.flatMap { tl.date.timeIntervalSince($0) < 4 ? lamp.result : nil }
+            let button = Button {
+                lamp.toggle(target: ip, reason: "watch button")
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "lightbulb.fill")
+                        .font(.system(size: 22, weight: .semibold))
+                    Text(news ?? name)
+                        .font(.system(size: 22, weight: .semibold, design: .rounded))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.5)
+                }
+                .foregroundStyle(.black)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(news != nil && !lamp.resultOK ? Color.red : Color.yellow))
+            }
+            .buttonStyle(.plain)
+            if #available(watchOS 11.0, *) {
+                button.handGestureShortcut(.primaryAction)
+            } else {
+                button
             }
         }
-        .padding(.horizontal, 2)
-    }
-
-    private func button(_ title: String, _ target: String) -> some View {
-        Button {
-            lamp.toggle(target: target, reason: "watch button")
-        } label: {
-            Label(title, systemImage: "lightbulb.fill")
-                .font(.system(size: 13, weight: .semibold, design: .rounded))
-                .lineLimit(1)
-                .minimumScaleFactor(0.5)
-                .frame(maxWidth: .infinity)
-        }
-        .buttonStyle(.bordered)
-        .tint(.yellow)
-        .controlSize(.mini)
     }
 }
