@@ -240,7 +240,7 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
         lineCount += 1
     }
 
-    /// one line in the event log, from outside the probe (the lamp switch); any thread
+    /// one line in the event log, from outside the probe; any thread
     func log(_ kind: String, _ detail: String) { event(kind, detail) }
 
     /// one line in the event log (launches, recoveries, session restarts, gaps); any thread
@@ -453,12 +453,7 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
         DispatchQueue.main.async {
             self.lastGesture = hit
             self.gestureCount += 1
-            if LampLink.gestures.contains(hit.kind) {
-                WKInterfaceDevice.current().play(.click)        // seen; the lamp's answer follows
-                LampSwitch.shared.toggle(from: hit.kind)
-            } else {
-                WKInterfaceDevice.current().play(.success)
-            }
+            WKInterfaceDevice.current().play(.success)
             guard WCSession.isSupported() else { return }
             let s = WCSession.default
             guard s.activationState == .activated, s.isReachable else { return }

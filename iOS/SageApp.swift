@@ -10,8 +10,6 @@ struct SageApp: App {
             ProbeView()
                 .preferredColorScheme(.dark)
                 .tint(Theme.sage)
-                // asks for Local Network access once, while the app is open: the lamp switch needs it in the background
-                .task { _ = await WizClient.status() }
         }
     }
 }

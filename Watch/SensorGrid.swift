@@ -7,7 +7,6 @@ import WatchConnectivity
 /// The probe itself runs in the background all the time.
 struct SensorGrid: View {
     @ObservedObject private var probe = DataProbe.shared
-    @ObservedObject private var lamp = LampSwitch.shared
 
     /// one source on the grid. `window`: how recent its last data must be (s); nil = any data since the probe started
     struct Dot: Identifiable {
@@ -85,15 +84,8 @@ struct SensorGrid: View {
     /// gesture lab: the newest gesture for a few seconds, and the button Apple's double tap presses
     private func gestureRow(_ now: Date) -> some View {
         let recent = probe.lastGesture.flatMap { g in now.timeIntervalSince1970 - g.t < 4 ? g : nil }
-        let lampNews = lamp.resultAt.flatMap { now.timeIntervalSince($0) < 5 ? lamp.result : nil }
         return HStack(spacing: 4) {
-            if let news = lampNews {
-                Text(news)
-                    .font(.system(size: 13, weight: .semibold, design: .rounded))
-                    .foregroundStyle(lamp.resultOK ? Color.yellow : Color.red)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.6)
-            } else if let g = recent {
+            if let g = recent {
                 Text(g.kind.title)
                     .font(.system(size: 13, weight: .semibold, design: .rounded))
                     .foregroundStyle(.green)
