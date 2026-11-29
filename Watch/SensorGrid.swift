@@ -46,6 +46,7 @@ struct SensorGrid: View {
                 VStack(spacing: 6) {
                     header(tl.date)
                     gestureRow(tl.date)
+                    LampButtons()
                     LazyVGrid(columns: columns, spacing: 5) {
                         ForEach(Self.dots) { dot in
                             cell(dot, ok: working(dot, now: tl.date))
@@ -161,5 +162,39 @@ private struct DoubleTapButton: View {
         } else {
             button
         }
+    }
+}
+
+/// Direct control: switch all lamps or one bulb (on when off, else off). Silent; the result shows above.
+private struct LampButtons: View {
+    @ObservedObject private var lamp = LampSwitch.shared
+
+    var body: some View {
+        HStack(spacing: 3) {
+            button("All", Lamp.all)
+            ForEach(Lamp.bulbs, id: \.self) { ip in
+                button(short(lamp.names[ip] ?? Lamp.name(ip), ip), ip)
+            }
+        }
+        .padding(.horizontal, 2)
+    }
+
+    private func short(_ name: String, _ ip: String) -> String {
+        name.hasPrefix("Lamp ") ? String((Lamp.bulbs.firstIndex(of: ip) ?? 0) + 1) : name
+    }
+
+    private func button(_ title: String, _ target: String) -> some View {
+        Button {
+            lamp.toggle(target: target, reason: "watch button")
+        } label: {
+            Text(title)
+                .font(.system(size: 12, weight: .semibold, design: .rounded))
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
+                .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.bordered)
+        .tint(.yellow)
+        .controlSize(.mini)
     }
 }

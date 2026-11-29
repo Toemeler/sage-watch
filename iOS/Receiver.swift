@@ -147,7 +147,7 @@ final class Receiver: NSObject, ObservableObject, WCSessionDelegate {
         Task { @MainActor in
             // keep running in the background until the bulbs answered
             let task = UIApplication.shared.beginBackgroundTask(withName: "lamp")
-            let reply = await LampSwitcher.shared.toggle(id: id)
+            let reply = await LampSwitcher.shared.toggle(id: id, ips: Lamp.ips(message[LampLink.targetKey] as? String ?? Lamp.all))
             replyHandler(reply)
             UIApplication.shared.endBackgroundTask(task)
         }
@@ -155,7 +155,7 @@ final class Receiver: NSObject, ObservableObject, WCSessionDelegate {
 
     func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {
         updateWatchState(session)
-        if activationState == .activated { DispatchQueue.main.async { GestureLab.shared.pushLampKinds() } }
+        if activationState == .activated { DispatchQueue.main.async { GestureLab.shared.pushLamp() } }
     }
 
     func sessionDidBecomeInactive(_ session: WCSession) {}

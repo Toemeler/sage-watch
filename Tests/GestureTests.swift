@@ -42,6 +42,41 @@ final class GestureTests: XCTestCase {
         XCTAssertEqual(run(jolts([100, 180], size: 0.12)), [])                    // too far apart
     }
 
+    /// the arm turning for 0.2 s before each of two big jolts along this axis
+    private func swungJolts(axis: Int, size: Double = 2.0) -> [GestureSample] {
+        samples(3) { dt, s in
+            let n = Int((dt * 100).rounded())
+            if (80..<99).contains(n) || (120..<139).contains(n) { s.rx = 1.5 }
+            if n == 100 || n == 140 {
+                switch axis { case 0: s.ax = size; case 1: s.ay = size; default: s.az = size }
+            }
+        }
+    }
+
+    func testClapAndKnock() {
+        XCTAssertEqual(run(swungJolts(axis: 2)), [.clap2])
+        XCTAssertEqual(run(swungJolts(axis: 0)), [.knock2])
+        XCTAssertEqual(run(swungJolts(axis: 2), walking: true), [])
+        XCTAssertEqual(run(jolts([100, 140], size: 2.0)), [.watchTap2])           // the arm still: a tap on the watch
+    }
+
+    func testWatchTap3() {
+        XCTAssertEqual(run(jolts([100, 125, 150], size: 1.0)), [.watchTap3])
+    }
+
+    func testPalmUpBack() {
+        let flip = samples(4) { dt, s in
+            if dt >= 1.0 && dt < 1.2 { s.gz = -1 + 10 * (dt - 1.0) }               // turning over
+            else if dt >= 1.2 && dt < 1.6 { s.gz = 1 }                              // palm up
+            else if dt >= 1.6 && dt < 1.8 { s.gz = 1 - 10 * (dt - 1.6) }           // and back
+        }
+        XCTAssertEqual(run(flip), [.palmUpBack])
+        let stay = samples(4) { dt, s in
+            if dt >= 1.0 && dt < 1.2 { s.gz = -1 + 10 * (dt - 1.0) } else if dt >= 1.2 { s.gz = 1 }
+        }
+        XCTAssertEqual(run(stay), [])
+    }
+
     func testQuickPinch2() {
         let d = GestureDetector()
         d.quickPinch2 = true

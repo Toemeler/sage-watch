@@ -117,14 +117,18 @@ final class Outbox: NSObject, ObservableObject, WCSessionDelegate {
         applyContext(session.receivedApplicationContext)
     }
 
-    /// the iPhone's settings: which gestures switch the lamp
+    /// the iPhone's settings: which gesture switches which lamp, the lamps' names
     func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String: Any]) {
         applyContext(applicationContext)
     }
 
     private func applyContext(_ c: [String: Any]) {
-        guard let kinds = c[LampLink.gesturesSettingKey] as? [String] else { return }
-        DispatchQueue.main.async { LampSwitch.shared.setKinds(kinds) }
+        let targets = c[LampLink.targetsKey] as? [String: String]
+        let names = c[LampLink.namesKey] as? [String: String]
+        DispatchQueue.main.async {
+            if let names { LampSwitch.shared.setNames(names) }
+            if let targets { LampSwitch.shared.setTargets(targets) }
+        }
     }
 
     /// the iPhone's probe buttons (start, stop, send files, status)

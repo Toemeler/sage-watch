@@ -455,7 +455,7 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
         queue.async { self.gestureFired(hit) }
     }
 
-    /// runs on queue: log it, buzz, show it, tell the iPhone at once
+    /// runs on queue: log it, show it, switch the lamp if it is a lamp gesture, tell the iPhone at once
     private func gestureFired(_ hit: GestureHit) {
         recentGestures.append(hit.code)
         if recentGestures.count > 30 { recentGestures.removeFirst(recentGestures.count - 30) }
@@ -466,12 +466,7 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
         DispatchQueue.main.async {
             self.lastGesture = hit
             self.gestureCount += 1
-            if LampSwitch.shared.kinds.contains(hit.kind) {
-                WKInterfaceDevice.current().play(.click)        // seen; the lamp's answer follows
-                LampSwitch.shared.toggle(from: hit.kind)
-            } else {
-                WKInterfaceDevice.current().play(.success)
-            }
+            if LampSwitch.shared.kinds.contains(hit.kind) { LampSwitch.shared.toggle(from: hit.kind) }   // silent
             guard WCSession.isSupported() else { return }
             let s = WCSession.default
             guard s.activationState == .activated, s.isReachable else { return }

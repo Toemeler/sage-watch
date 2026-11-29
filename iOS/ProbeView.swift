@@ -86,6 +86,11 @@ struct ProbeView: View {
             }
             updateRow
             NavigationLink {
+                LampsView()
+            } label: {
+                Label("Lamps", systemImage: "lightbulb")
+            }
+            NavigationLink {
                 GestureLabView()
             } label: {
                 Label("Gesture lab", systemImage: "hand.wave")

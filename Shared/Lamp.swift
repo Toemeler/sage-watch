@@ -11,6 +11,7 @@ enum LampLink {
     static let toggle = "toggle"
     static let idKey = "lampID"
     static let reasonKey = "lampReason"
+    static let targetKey = "lampTarget"  // Lamp.all or one bulb's IP
 
     static let okKey = "ok"
     static let onKey = "on"
@@ -19,8 +20,10 @@ enum LampLink {
     static let errorKey = "error"
     static let msKey = "ms"              // how long the switch took
 
-    /// iPhone → watch (application context): the gestures that switch the lamp, [rawValue]
-    static let gesturesSettingKey = "lampGestures"
+    /// iPhone → watch (application context): which gesture switches which lamp, [gesture rawValue: target]
+    static let targetsKey = "lampTargets"
+    /// iPhone → watch (application context): the bulbs' names, [IP: name]
+    static let namesKey = "bulbNames"
     /// watch → iPhone: one lamp switch as the watch saw it, for the lab's log
     static let eventKey = "lampEvent"
     static let routeKey = "route"        // "direct" or "iPhone"
@@ -30,6 +33,29 @@ enum LampLink {
 enum Lamp {
     /// the bulbs (DHCP-reserved IPs)
     static let bulbs = ["192.168.0.148", "192.168.0.71", "192.168.0.219"]
+
+    /// a target meaning every bulb
+    static let all = "all"
+
+    /// the bulbs a target means (an unknown IP: all of them)
+    static func ips(_ target: String) -> [String] {
+        bulbs.contains(target) ? [target] : bulbs
+    }
+
+    /// the bulbs' names, set on the iPhone (the watch gets a copy)
+    static var names: [String: String] {
+        get { UserDefaults.standard.dictionary(forKey: LampLink.namesKey) as? [String: String] ?? [:] }
+        set { UserDefaults.standard.set(newValue, forKey: LampLink.namesKey) }
+    }
+
+    static func name(_ ip: String) -> String {
+        if let n = names[ip], !n.isEmpty { return n }
+        return "Lamp \((bulbs.firstIndex(of: ip) ?? 0) + 1)"
+    }
+
+    static func targetName(_ target: String) -> String {
+        bulbs.contains(target) ? name(target) : "All lamps"
+    }
 
     /// one attempt's outcome: the bulb's result, or why there is none
     struct Outcome {
@@ -92,6 +118,26 @@ enum Lamp {
             }
         }
         return first.value
+    }
+
+    /// getPilot of each bulb that answers (state, dimming, ...)
+    static func pilots(_ ips: [String] = bulbs) async -> [String: [String: Any]] {
+        await withTaskGroup(of: (String, [String: Any]?).self) { g in
+            for ip in ips { g.addTask { (ip, await send(ip, method: "getPilot").json) } }
+            var out: [String: [String: Any]] = [:]
+            for await (ip, r) in g { if let r { out[ip] = r } }
+            return out
+        }
+    }
+
+    /// setPilot on these bulbs at once; the ones that took it
+    static func set(_ ips: [String], _ params: [String: Any]) async -> Set<String> {
+        await withTaskGroup(of: (String, Bool).self) { g in
+            for ip in ips { g.addTask { (ip, await send(ip, method: "setPilot", params: params, tries: 6).json != nil) } }
+            var out = Set<String>()
+            for await (ip, ok) in g where ok { out.insert(ip) }
+            return out
+        }
     }
 
     /// (bulbs answering, any of them on); waits for all of them

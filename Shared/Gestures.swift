@@ -13,6 +13,10 @@ enum GestureKind: String, CaseIterable, Identifiable {
     case pinch3
     case snap
     case watchTap2
+    case watchTap3
+    case clap2
+    case knock2
+    case palmUpBack
     case flick
     case twist2
     case tiltHold
@@ -29,6 +33,10 @@ enum GestureKind: String, CaseIterable, Identifiable {
         case .pinch3: return "Pinch ×3"
         case .snap: return "Finger snap"
         case .watchTap2: return "Tap watch ×2"
+        case .watchTap3: return "Tap watch ×3"
+        case .clap2: return "Clap ×2"
+        case .knock2: return "Knock ×2"
+        case .palmUpBack: return "Palm up & back"
         case .flick: return "Wrist flick"
         case .twist2: return "Small twist ×2"
         case .tiltHold: return "Tilt, hold, back"
@@ -51,6 +59,14 @@ enum GestureKind: String, CaseIterable, Identifiable {
             return "Arm still, snap your fingers once."
         case .watchTap2:
             return "Tap the watch glass or case twice with a finger of the other hand."
+        case .watchTap3:
+            return "Tap the watch glass or case three times with a finger of the other hand."
+        case .clap2:
+            return "Clap your hands twice (or slap your thigh twice with the watch hand)."
+        case .knock2:
+            return "Knock twice on a table or door with the watch hand, like knocking on a door."
+        case .palmUpBack:
+            return "Watch face up, turn the hand palm up and straight back within a second."
         case .flick:
             return "Arm still, then one quick small flick of the wrist (turn out and straight back), then still again."
         case .twist2:
@@ -171,6 +187,13 @@ final class GestureDetector {
     private var busySince: Double?
     /// moments the arm was moving (not just a jolt), the last 3 s
     private var moves: [Double] = []
+    // big jolts (clap, knock): the arm may move, and must have moved just before
+    private var bigJolts: [(t: Double, peak: Double, z: Double)] = []
+    // palm up and back
+    private var pubUpSince: Double?
+    private var pubUpEnd = -Double.infinity
+    private var pubUpLen = 0.0
+    private var pubFlip: Double?
     // flick
     private var flickLobes = LobeCounter(threshold: 3.5, maxPause: 0.3)
     private var rotCalmSince: Double?
@@ -198,8 +221,9 @@ final class GestureDetector {
     private var shakeMax = 0.0
 
     func feed(_ s: GestureSample) -> GestureHit? {
+        let tap = taps(s)          // first: it keeps track of the arm moving
         let hits = [
-            taps(s), flick(s), tiltHold(s), nudge2(s), smallShake(s), twist2(s), smallCircles(s)
+            jolts(s), tap, palmUpBack(s), flick(s), tiltHold(s), nudge2(s), smallShake(s), twist2(s), smallCircles(s)
         ].compactMap { $0 }
         prev = s
         guard s.t >= quietUntil, let hit = hits.first else { return nil }
@@ -209,6 +233,8 @@ final class GestureDetector {
     }
 
     func resetAll() {
+        bigJolts = []
+        pubFlip = nil
         taps = []
         tapStart = nil
         flickLobes.reset()
@@ -281,9 +307,57 @@ final class GestureDetector {
         switch found.count {
         case 1: return strongest >= 0.35 ? GestureHit(kind: .snap, t: s.t, score: strongest) : nil
         case 2: return GestureHit(kind: strongest < 0.8 ? .pinch2 : .watchTap2, t: s.t, score: strongest)
-        case 3: return GestureHit(kind: .pinch3, t: s.t, score: strongest)
+        case 3: return GestureHit(kind: strongest < 0.8 ? .pinch3 : .watchTap3, t: s.t, score: strongest)
         default: return nil
         }
+    }
+
+    /// two big jolts (over 1.2 g in 10 ms) 0.15-0.7 s apart, the arm moving just before (hands coming together, the
+    /// fist swinging): along the face's normal = a clap (or a slap), else a knock. 0.5 s after the last one.
+    private func jolts(_ s: GestureSample) -> GestureHit? {
+        guard let p = prev else { return nil }
+        if walking { bigJolts = []; return nil }
+        let dx = s.ax - p.ax, dy = s.ay - p.ay, dz = s.az - p.az
+        let j = (dx * dx + dy * dy + dz * dz).squareRoot()
+        if j > 1.2 {
+            if let last = bigJolts.last, s.t - last.t < 0.1 {
+                if j > last.peak { bigJolts[bigJolts.count - 1].peak = j; bigJolts[bigJolts.count - 1].z = abs(dz) / j }
+            } else {
+                bigJolts.append((s.t, j, abs(dz) / j))
+            }
+        }
+        guard let first = bigJolts.first, let last = bigJolts.last, s.t - last.t > 0.5 else { return nil }
+        let found = bigJolts
+        bigJolts = []
+        guard found.count == 2 else { return nil }
+        let gap = last.t - first.t
+        guard gap >= 0.15, gap <= 0.7 else { return nil }
+        // a tap on the still watch is not this
+        guard moves.contains(where: { $0 >= first.t - 0.6 && $0 <= last.t }) else { return nil }
+        let z = (found[0].z + found[1].z) / 2
+        let score = Swift.min(found[0].peak, found[1].peak)
+        return GestureHit(kind: z >= 0.6 ? .clap2 : .knock2, t: s.t, score: score)
+    }
+
+    /// face up for 0.4 s, palm up (face down) within 0.6 s, face up again within 1 s
+    private func palmUpBack(_ s: GestureSample) -> GestureHit? {
+        if walking { pubFlip = nil; return nil }
+        if s.gz < -0.7 {
+            if pubUpSince == nil || s.t - pubUpEnd > 0.05 { pubUpSince = s.t }
+            pubUpEnd = s.t
+            pubUpLen = s.t - (pubUpSince ?? s.t)
+            if let f = pubFlip {
+                pubFlip = nil
+                if s.t - f <= 1.0 { return GestureHit(kind: .palmUpBack, t: s.t, score: s.t - f) }
+            }
+        } else if s.gz > 0.6 {
+            if pubFlip == nil, s.t - pubUpEnd <= 0.6, pubUpLen >= 0.4 {
+                pubFlip = s.t
+                pubUpLen = 0
+            }
+        }
+        if let f = pubFlip, s.t - f > 1.0 { pubFlip = nil }       // stayed palm up: not it
+        return nil
     }
 
     private func moved(_ t: Double) {
