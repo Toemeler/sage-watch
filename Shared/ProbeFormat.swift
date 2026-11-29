@@ -10,6 +10,8 @@ enum ProbeLink {
     /// watch → iPhone, once a second: [snapshotKey: [String: Double or String], waveKey: Float32 |a| at 50 Hz]
     static let snapshotKey = "probeSnapshot"
     static let waveKey = "probeWave"
+    /// watch → iPhone: the newest detected gestures, [GestureHit.code] (sent at once, and again with every snapshot)
+    static let gesturesKey = "probeGestures"
     /// in the reply to a command: is the probe running, since when (unix seconds)
     static let runningKey = "probeRunning"
     static let sinceKey = "probeSince"

@@ -27,6 +27,9 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
     @Published private(set) var notes: [String] = []
     /// when each source last delivered (unix s), by stream name, "hk.<type>", "heart"; refreshed once a second
     @Published private(set) var lastSeen: [String: Double] = [:]
+    /// the newest gesture (gesture lab), and how many so far
+    @Published private(set) var lastGesture: GestureHit?
+    @Published private(set) var gestureCount = 0
 
     static var root: URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("Probe", isDirectory: true)
@@ -66,6 +69,10 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
     private var units: [HKQuantityType: HKUnit] = [:]
     private var seenSeries = Set<UUID>()
     private var seen: [String: Double] = [:]
+    private let gestures = GestureDetector()
+    /// the watch is worn so that x points to the elbow: samples are turned for the gesture detector
+    private var turnSamples = false
+    private var recentGestures: [String] = []
 
     /// the system's own 50 Hz accelerometer log (kept 3 days, also while the app is not running): fills gaps
     private let sensorRecorder = CMSensorRecorder()
@@ -94,7 +101,11 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         Outbox.shared.shipLeftovers(in: Self.root, except: id)
         let offset = now.timeIntervalSince1970 - ProcessInfo.processInfo.systemUptime
+        let device = WKInterfaceDevice.current()
+        let towardsHand = (device.wristLocation == .left && device.crownOrientation == .right)
+            || (device.wristLocation == .right && device.crownOrientation == .left)
         queue.async {
+            self.turnSamples = !towardsHand
             self.segment = id
             self.directory = dir
             self.files = [:]
@@ -365,6 +376,10 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
         parts.append(String(Int(m.accuracy.rawValue)))
         write(ProbeFormat.motion, parts.joined(separator: ","), at: t)
 
+        var sample = GestureSample(t: t, ax: a.x, ay: a.y, az: a.z, gx: g.x, gy: g.y, gz: g.z, rx: r.x, ry: r.y, rz: r.z)
+        if turnSamples { sample = sample.turned() }
+        if let hit = gestures.feed(sample) { gestureFired(hit) }
+
         let tx = a.x + g.x, ty = a.y + g.y, tz = a.z + g.z
         let magnitude = (tx * tx + ty * ty + tz * tz).squareRoot()
         wave.append(Float(magnitude))
@@ -388,6 +403,32 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
             latest["motion.magnetic y"] = m.field.y
             latest["motion.magnetic z"] = m.field.z
             latest["motion.magnetic accuracy"] = Double(m.accuracy.rawValue)
+        }
+    }
+
+    // MARK: gestures (gesture lab)
+
+    /// Apple's double tap (finger pinch) reached the app's button (main thread)
+    func systemDoubleTap() {
+        let hit = GestureHit(kind: .systemDoubleTap, t: Date().timeIntervalSince1970, score: 1)
+        queue.async { self.gestureFired(hit) }
+    }
+
+    /// runs on queue: log it, buzz, show it, tell the iPhone at once
+    private func gestureFired(_ hit: GestureHit) {
+        recentGestures.append(hit.code)
+        if recentGestures.count > 30 { recentGestures.removeFirst(recentGestures.count - 30) }
+        latest["gesture.last"] = hit.kind.title
+        event("gesture", "\(hit.kind.rawValue) score \(String(format: "%.2f", hit.score))")
+        let codes = recentGestures
+        DispatchQueue.main.async {
+            self.lastGesture = hit
+            self.gestureCount += 1
+            WKInterfaceDevice.current().play(.success)
+            guard WCSession.isSupported() else { return }
+            let s = WCSession.default
+            guard s.activationState == .activated, s.isReachable else { return }
+            s.sendMessage([ProbeLink.gesturesKey: codes], replyHandler: nil, errorHandler: nil)
         }
     }
 
@@ -487,6 +528,7 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
             let flags: [Bool] = [a.stationary, a.walking, a.running, a.cycling, a.automotive, a.unknown]
             let line = "\(RecordingFormat.unix(t)),\(flags.map { $0 ? "1" : "0" }.joined(separator: ",")),\(a.confidence.rawValue)"
             self.write(ProbeFormat.activity, line, at: Date().timeIntervalSince1970)
+            self.gestures.walking = a.walking || a.running
             self.latest["activity.now"] = Self.activityName(a)
             self.latest["activity.confidence"] = Double(a.confidence.rawValue)
         }
@@ -951,6 +993,7 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
         snap["probe.lines total"] = Double(lineCount)
         for (stream, n) in counts { snap["lines.\(ProbeFormat.title(of: stream))"] = Double(n) }
         let waveData = ProbeLink.packWave(Array(wave.suffix(50)))
+        let gestureCodes = recentGestures
         let total = lineCount
         let perStream = counts
         let seenNow = seen
@@ -961,7 +1004,8 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
             guard WCSession.isSupported() else { return }
             let s = WCSession.default
             guard s.activationState == .activated, s.isReachable else { return }
-            s.sendMessage([ProbeLink.snapshotKey: snap, ProbeLink.waveKey: waveData], replyHandler: nil, errorHandler: nil)
+            s.sendMessage([ProbeLink.snapshotKey: snap, ProbeLink.waveKey: waveData, ProbeLink.gesturesKey: gestureCodes],
+                          replyHandler: nil, errorHandler: nil)
             self.sentSnapshots += 1
         }
     }

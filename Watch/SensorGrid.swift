@@ -44,6 +44,7 @@ struct SensorGrid: View {
             ScrollView {
                 VStack(spacing: 6) {
                     header(tl.date)
+                    gestureRow(tl.date)
                     LazyVGrid(columns: columns, spacing: 5) {
                         ForEach(Self.dots) { dot in
                             cell(dot, ok: working(dot, now: tl.date))
@@ -80,6 +81,27 @@ struct SensorGrid: View {
         .padding(.horizontal, 4)
     }
 
+    /// gesture lab: the newest gesture for a few seconds, and the button Apple's double tap presses
+    private func gestureRow(_ now: Date) -> some View {
+        let recent = probe.lastGesture.flatMap { g in now.timeIntervalSince1970 - g.t < 4 ? g : nil }
+        return HStack(spacing: 4) {
+            if let g = recent {
+                Text(g.kind.title)
+                    .font(.system(size: 13, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.green)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+            } else {
+                Text("Gestures: \(probe.gestureCount)")
+                    .font(.system(size: 11, design: .rounded))
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 2)
+            DoubleTapButton()
+        }
+        .padding(.horizontal, 4)
+    }
+
     private func cell(_ dot: Dot, ok: Bool) -> some View {
         VStack(spacing: 1) {
             Circle()
@@ -112,6 +134,24 @@ struct SensorGrid: View {
             guard let last = probe.lastSeen[dot.key] else { return false }
             guard let window = dot.window else { return true }
             return now.timeIntervalSince1970 - last <= window
+        }
+    }
+}
+
+/// Pressed by Apple's double tap (thumb and index finger, twice) while the app is on screen.
+private struct DoubleTapButton: View {
+    var body: some View {
+        let button = Button {
+            DataProbe.shared.systemDoubleTap()
+        } label: {
+            Text("2×tap").font(.system(size: 11, weight: .medium))
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.mini)
+        if #available(watchOS 11.0, *) {
+            button.handGestureShortcut(.primaryAction)
+        } else {
+            button
         }
     }
 }

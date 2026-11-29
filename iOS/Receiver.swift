@@ -127,6 +127,9 @@ final class Receiver: NSObject, ObservableObject, WCSessionDelegate {
 
     /// the probe's live snapshot, once a second
     func session(_ session: WCSession, didReceiveMessage message: [String: Any]) {
+        if let codes = message[ProbeLink.gesturesKey] as? [String] {
+            DispatchQueue.main.async { GestureLab.shared.receive(codes) }
+        }
         guard let snap = message[ProbeLink.snapshotKey] as? [String: Any] else { return }
         let wave = message[ProbeLink.waveKey] as? Data
         DispatchQueue.main.async { ProbeStore.shared.receive(snap, wave: wave) }

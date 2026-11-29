@@ -85,6 +85,11 @@ struct ProbeView: View {
                     .font(.footnote).foregroundStyle(.orange)
             }
             updateRow
+            NavigationLink {
+                GestureLabView()
+            } label: {
+                Label("Gesture lab", systemImage: "hand.wave")
+            }
             Button("Open on the watch and start") { store.startOnWatch() }
             HStack {
                 Button("Start") { store.send(ProbeLink.start) }.buttonStyle(.bordered)
