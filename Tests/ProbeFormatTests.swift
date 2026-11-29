@@ -86,7 +86,7 @@ final class ProbeFormatTests: XCTestCase {
         // a narrow window: every sample, plus one neighbour on each side for the line to reach the edge
         let (few, part) = SeriesWindow.cut(s, from: 10, to: 10.05, buckets: 300)
         XCTAssertEqual(part.n, 6)
-        XCTAssertEqual(few.count, 8)
+        XCTAssertEqual(few.count, 7)                 // 6 inside + the one before (the one after is the edge sample itself)
         XCTAssertEqual(SeriesWindow.nearest(s, 10.004), 1000)
         XCTAssertEqual(SeriesWindow.padded(5, 5).contains(5), true)
     }
