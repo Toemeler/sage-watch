@@ -155,6 +155,9 @@ struct LobeCounter {
 final class GestureDetector {
     /// set from motion activity: walking or running (the moving gestures pause meanwhile)
     var walking = false
+    /// pinch x2 decided at the second pinch (0.1 s after it) instead of waiting 0.5 s for a third: faster, and a
+    /// stray third jolt cannot turn it into pinch x3 (which is then never reported). On while pinch x2 switches the lamp.
+    var quickPinch2 = false
     /// after any gesture, nothing for this long
     let refractory = 1.0
     private var quietUntil = -Double.infinity
@@ -263,7 +266,9 @@ final class GestureDetector {
             noise = noise * 0.995 + j * 0.005
         }
 
-        guard let first = taps.first, let last = taps.last, tapStart == nil, s.t - last.t > 0.5 else { return nil }
+        guard let first = taps.first, let last = taps.last, tapStart == nil else { return nil }
+        let quick = quickPinch2 && taps.count == 2 && s.t - last.t > 0.1
+        guard quick || s.t - last.t > 0.5 else { return nil }
         let found = taps
         taps = []
         // still from 0.3 s before the first tap until just after the last

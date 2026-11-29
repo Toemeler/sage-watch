@@ -106,8 +106,11 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
         let device = WKInterfaceDevice.current()
         let towardsHand = (device.wristLocation == .left && device.crownOrientation == .right)
             || (device.wristLocation == .right && device.crownOrientation == .left)
+        let quick = Self.quickPinch(LampSwitch.shared.kinds)
+        LampSwitch.shared.probeDirect()
         queue.async {
             self.turnSamples = !towardsHand
+            self.gestures.quickPinch2 = quick
             self.segment = id
             self.directory = dir
             self.files = [:]
@@ -240,7 +243,17 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
         lineCount += 1
     }
 
-    /// one line in the event log, from outside the probe; any thread
+    /// the lamp gestures changed (main thread): pinch x2 is decided at once while it switches the lamp and x3 does not
+    func lampKindsChanged(_ kinds: Set<GestureKind>) {
+        let quick = Self.quickPinch(kinds)
+        queue.async { self.gestures.quickPinch2 = quick }
+    }
+
+    private static func quickPinch(_ kinds: Set<GestureKind>) -> Bool {
+        kinds.contains(.pinch2) && !kinds.contains(.pinch3)
+    }
+
+    /// one line in the event log, from outside the probe (the lamp switch); any thread
     func log(_ kind: String, _ detail: String) { event(kind, detail) }
 
     /// one line in the event log (launches, recoveries, session restarts, gaps); any thread
@@ -453,7 +466,12 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
         DispatchQueue.main.async {
             self.lastGesture = hit
             self.gestureCount += 1
-            WKInterfaceDevice.current().play(.success)
+            if LampSwitch.shared.kinds.contains(hit.kind) {
+                WKInterfaceDevice.current().play(.click)        // seen; the lamp's answer follows
+                LampSwitch.shared.toggle(from: hit.kind)
+            } else {
+                WKInterfaceDevice.current().play(.success)
+            }
             guard WCSession.isSupported() else { return }
             let s = WCSession.default
             guard s.activationState == .activated, s.isReachable else { return }

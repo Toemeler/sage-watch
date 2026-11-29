@@ -42,6 +42,15 @@ final class GestureTests: XCTestCase {
         XCTAssertEqual(run(jolts([100, 180], size: 0.12)), [])                    // too far apart
     }
 
+    func testQuickPinch2() {
+        let d = GestureDetector()
+        d.quickPinch2 = true
+        var hits: [GestureHit] = []
+        for s in jolts([100, 125, 150], size: 0.12) { if let h = d.feed(s) { hits.append(h) } }
+        XCTAssertEqual(hits.map(\.kind), [.pinch2])                                 // a third jolt does not make it x3
+        XCTAssertLessThan(hits[0].t, 1.25 + 0.15)                                    // decided right after the 2nd pinch
+    }
+
     func testPinchThenMovingAwayStillCounts() {
         let s = samples(3) { dt, s in
             let n = Int((dt * 100).rounded())

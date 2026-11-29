@@ -1,4 +1,5 @@
 import SwiftUI
+import WatchConnectivity
 
 /// The iPhone side of the gesture lab: every gesture the watch detected, and your ratings: was it you (hit) or
 /// not (false trigger), what you did that it missed, and your verdict per gesture. Everything is appended to
@@ -26,10 +27,77 @@ final class GestureLab: ObservableObject {
     @Published private(set) var misses: [GestureKind: [Double]] = [:]
     @Published private(set) var verdicts: [GestureKind: String] = [:]
 
+    /// one lamp switch as the watch saw it (or the test button here)
+    struct LampEvent: Identifiable {
+        let id = UUID()
+        let t: Double
+        let reason: String
+        let ok: Bool
+        let on: Bool
+        let count: Int
+        let total: Int
+        let ms: Int
+        let route: String
+        let error: String?
+
+        init(_ o: [String: Any], reason: String? = nil) {
+            t = o["t"] as? Double ?? Date().timeIntervalSince1970
+            self.reason = reason ?? o[LampLink.reasonKey] as? String ?? o["kind"] as? String ?? ""
+            ok = o[LampLink.okKey] as? Bool ?? false
+            on = o[LampLink.onKey] as? Bool ?? false
+            count = o[LampLink.countKey] as? Int ?? 0
+            total = o[LampLink.totalKey] as? Int ?? 0
+            ms = o[LampLink.msKey] as? Int ?? 0
+            route = o[LampLink.routeKey] as? String ?? "iPhone"
+            error = o[LampLink.errorKey] as? String
+        }
+    }
+    @Published private(set) var lampLog: [LampEvent] = []        // newest last
+    /// the gestures that switch the lamp (none: the lamp is never switched)
+    @Published private(set) var lampKinds: Set<GestureKind>
+    private static let lampKindsKey = "lampGestures"
+
     static var file: URL { ProbeStore.logRoot.appendingPathComponent("gestures.jsonl") }
 
     private init() {
+        lampKinds = Set((UserDefaults.standard.stringArray(forKey: Self.lampKindsKey) ?? []).compactMap(GestureKind.init(rawValue:)))
         load()
+    }
+
+    // MARK: lamp
+
+    func setLamp(_ kind: GestureKind, _ on: Bool) {
+        if on { lampKinds.insert(kind) } else { lampKinds.remove(kind) }
+        let raw = GestureKind.allCases.filter(lampKinds.contains).map(\.rawValue)
+        UserDefaults.standard.set(raw, forKey: Self.lampKindsKey)
+        append(["type": "lampGestures", "kinds": raw, "t": Date().timeIntervalSince1970])
+        pushLampKinds()
+    }
+
+    func clearLamp() {
+        for k in lampKinds { setLamp(k, false) }
+    }
+
+    /// tells the watch (application context: arrives even when the watch app runs later)
+    func pushLampKinds() {
+        guard WCSession.isSupported(), WCSession.default.activationState == .activated else { return }
+        let raw = GestureKind.allCases.filter(lampKinds.contains).map(\.rawValue)
+        try? WCSession.default.updateApplicationContext([LampLink.gesturesSettingKey: raw])
+    }
+
+    var lampKindsText: String {
+        let list = GestureKind.allCases.filter(lampKinds.contains)
+        return list.isEmpty ? "Off" : list.map(\.title).joined(separator: ", ")
+    }
+
+    /// a switch the watch reports, or the test button's
+    func lampSwitched(_ o: [String: Any], reason: String? = nil) {
+        let e = LampEvent(o, reason: reason)
+        add(e)
+        var line: [String: Any] = ["type": "lamp", "kind": e.reason, "t": e.t, "ok": e.ok, "on": e.on,
+                                   "count": e.count, "total": e.total, "ms": e.ms, "route": e.route]
+        if let err = e.error { line["error"] = err }
+        append(line)
     }
 
     // MARK: input
@@ -72,6 +140,11 @@ final class GestureLab: ObservableObject {
         append(["type": "verdict", "kind": kind.rawValue, "value": next, "t": Date().timeIntervalSince1970])
     }
 
+    private func add(_ e: LampEvent) {
+        lampLog.append(e)
+        if lampLog.count > 100 { lampLog.removeFirst(lampLog.count - 100) }
+    }
+
     func tally(_ kind: GestureKind) -> Tally {
         var t = Tally()
         for d in detections where d.kind == kind {
@@ -107,7 +180,10 @@ final class GestureLab: ObservableObject {
             guard let data = line.data(using: .utf8),
                   let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let type = o["type"] as? String else { continue }
-            if type == "lamp" { continue }          // lamp switches of build 159 (removed)
+            if type == "lamp" {
+                add(LampEvent(o))
+                continue
+            }
             guard let kind = GestureKind(rawValue: o["kind"] as? String ?? "") else { continue }
             let t = o["t"] as? Double ?? 0
             switch type {
@@ -143,6 +219,7 @@ struct GestureLabView: View {
                 Text("Do a gesture: the watch buzzes and shows its name when it detects one. Below, mark each detection ✓ (you did it) or ✗ (it fired by itself). Did it and nothing happened? Tap \"Missed\" on that gesture. Rate each one 👍 or 👎.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
+            LampSection()
             Section("Detections") {
                 if lab.detections.isEmpty {
                     Text("None yet. The watch must be near and the probe running.").foregroundStyle(.secondary)
@@ -189,6 +266,7 @@ struct GestureLabView: View {
         return VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text(k.title).font(.headline)
+                if lab.lampKinds.contains(k) { Image(systemName: "lightbulb.fill").foregroundStyle(.yellow).font(.caption) }
                 Spacer()
                 markButton("👍", on: verdict == "good", color: .green) { lab.setVerdict(k, "good") }
                 markButton("👎", on: verdict == "bad", color: .red) { lab.setVerdict(k, "bad") }
@@ -208,3 +286,99 @@ struct GestureLabView: View {
     }
 }
 
+/// The lamp: which gestures switch it, a test switch here, and the last switches as the watch saw them.
+private struct LampSection: View {
+    @ObservedObject private var lab = GestureLab.shared
+    @State private var reach: String?
+    @State private var busy = false
+
+    var body: some View {
+        Section {
+            NavigationLink {
+                LampGesturesView()
+            } label: {
+                HStack {
+                    Text("Switch with")
+                    Spacer()
+                    Text(lab.lampKindsText).foregroundStyle(lab.lampKinds.isEmpty ? Color.secondary : Color.yellow)
+                }
+            }
+            HStack {
+                Text(reach ?? "Lamp: not checked yet").font(.subheadline)
+                Spacer()
+                Button("Check") { Task { await check() } }.buttonStyle(.bordered).disabled(busy)
+                Button("Switch") {
+                    Task {
+                        busy = true
+                        let r = await LampSwitcher.shared.toggle(id: UUID().uuidString)
+                        lab.lampSwitched(r, reason: "test button")
+                        busy = false
+                    }
+                }
+                .buttonStyle(.borderedProminent).disabled(busy)
+            }
+            ForEach(Array(lab.lampLog.suffix(8).reversed())) { e in
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("\(e.ok ? (e.on ? "On" : "Off") : "Failed") · \(e.reason) · \(e.route) · \(e.count)/\(e.total) · \(e.ms) ms")
+                        .font(.caption.weight(.semibold)).monospacedDigit()
+                        .foregroundStyle(e.ok && e.error == nil ? Color.primary : Color.orange)
+                    Text(Date(timeIntervalSince1970: e.t).formatted(date: .omitted, time: .standard) + (e.error.map { " · \($0)" } ?? ""))
+                        .font(.caption2).foregroundStyle(.secondary)
+                }
+            }
+        } header: {
+            Text("Lamp")
+        } footer: {
+            Text("The watch taps once when it sees the gesture, then rises (on) or falls (off) as soon as a lamp took it, or buzzes if nothing worked within 8 s. It reaches the lamps itself when watchOS allows it (route \"direct\"), else through the iPhone, which must be near and on the home Wi-Fi. Times are from the gesture to the lamp.")
+        }
+        .task { await check() }
+    }
+
+    private func check() async {
+        busy = true
+        let s = await Lamp.status()
+        reach = s.count == 0 ? "Lamp not reachable\(s.why.map { " (\($0))" } ?? "")" : "\(s.count) of \(Lamp.bulbs.count) bulbs · \(s.on ? "on" : "off")"
+        busy = false
+    }
+}
+
+/// Which gestures switch the lamp: none, one or several.
+private struct LampGesturesView: View {
+    @ObservedObject private var lab = GestureLab.shared
+
+    var body: some View {
+        List {
+            Section {
+                Button {
+                    lab.clearLamp()
+                } label: {
+                    HStack {
+                        Text("Off (no gesture)").foregroundStyle(Color.primary)
+                        Spacer()
+                        if lab.lampKinds.isEmpty { Image(systemName: "checkmark").foregroundStyle(.yellow) }
+                    }
+                }
+            }
+            Section {
+                ForEach(GestureKind.allCases) { k in
+                    Button {
+                        lab.setLamp(k, !lab.lampKinds.contains(k))
+                    } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(k.title).foregroundStyle(Color.primary)
+                                Text(k.how).font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            if lab.lampKinds.contains(k) { Image(systemName: "checkmark").foregroundStyle(.yellow) }
+                        }
+                    }
+                }
+            } footer: {
+                Text("Pinch ×2 is decided right after the second pinch while it switches the lamp (faster, and a third jolt cannot turn it into Pinch ×3); Pinch ×3 is then not detected unless it switches the lamp too. Apple double tap needs the watch screen on.")
+            }
+        }
+        .navigationTitle("Lamp gestures")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}

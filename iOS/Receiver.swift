@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 import WatchConnectivity
 
 /// One probe run as it arrived from the watch.
@@ -130,13 +131,31 @@ final class Receiver: NSObject, ObservableObject, WCSessionDelegate {
         if let codes = message[ProbeLink.gesturesKey] as? [String] {
             DispatchQueue.main.async { GestureLab.shared.receive(codes) }
         }
+        if let lamp = message[LampLink.eventKey] as? [String: Any] {
+            DispatchQueue.main.async { GestureLab.shared.lampSwitched(lamp) }
+        }
         guard let snap = message[ProbeLink.snapshotKey] as? [String: Any] else { return }
         let wave = message[ProbeLink.waveKey] as? Data
         DispatchQueue.main.async { ProbeStore.shared.receive(snap, wave: wave) }
     }
 
+    func session(_ session: WCSession, didReceiveMessage message: [String: Any], replyHandler: @escaping ([String: Any]) -> Void) {
+        guard message[LampLink.commandKey] as? String == LampLink.toggle, let id = message[LampLink.idKey] as? String else {
+            replyHandler([:])
+            return
+        }
+        Task { @MainActor in
+            // keep running in the background until the bulbs answered
+            let task = UIApplication.shared.beginBackgroundTask(withName: "lamp")
+            let reply = await LampSwitcher.shared.toggle(id: id)
+            replyHandler(reply)
+            UIApplication.shared.endBackgroundTask(task)
+        }
+    }
+
     func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {
         updateWatchState(session)
+        if activationState == .activated { DispatchQueue.main.async { GestureLab.shared.pushLampKinds() } }
     }
 
     func sessionDidBecomeInactive(_ session: WCSession) {}
