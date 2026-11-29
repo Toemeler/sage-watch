@@ -41,9 +41,9 @@ final class ProbeStore: ObservableObject {
     @Published private(set) var watchSince: Date?
     @Published var status: String?
 
-    /// newest values per numeric key, for the charts (at most `historyLimit` each; one per second)
+    /// newest values per numeric key, for the charts (at most `historyLimit` each: one hour at one a second)
     private(set) var history: [String: [(Date, Double)]] = [:]
-    static let historyLimit = 900
+    static let historyLimit = 3600
 
     static var logRoot: URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("ProbeLive", isDirectory: true)
@@ -224,16 +224,25 @@ final class ProbeStore: ObservableObject {
     }
 }
 
-/// One stream of a probe segment on the iPhone: its chunk files merged, for the Lab tab's tables and charts.
+/// One stream of a probe segment on the iPhone: its chunk files merged into number arrays (times in unix s, every
+/// numeric column as Float), the newest raw lines for the table, and for the Health stream every sample by type.
 struct ProbeStreamData {
     let columns: [String]
-    /// rows, oldest first (at most `limit`)
-    let rows: [[String]]
+    /// unix seconds, ascending
+    let times: [Double]
+    /// per column (index as in `columns`), one value per time; NaN where the field is empty or not a number
+    let values: [[Float]]
+    /// the newest raw lines, newest last
+    let newest: [String]
     let totalLines: Int
     let bytes: Int64
+    let loadedBytes: Int64
+    /// Health stream only: type -> (times, values) and its unit
+    let health: [String: TimeSeries]
+    let healthUnits: [String: String]
 
-    /// reads the newest `maxBytes` of the stream's chunks (high-rate streams are large) and keeps the newest `limit` rows
-    static func load(segment: URL, stream: String, limit: Int = 20_000, maxBytes: Int64 = 12_000_000) -> ProbeStreamData {
+    /// Reads the newest `maxBytes` of the stream's chunks (50 Hz motion: about 2.5 hours per 40 MB).
+    static func load(segment: URL, stream: String, maxBytes: Int64 = 40_000_000) -> ProbeStreamData {
         let fm = FileManager.default
         let names = ((try? fm.contentsOfDirectory(atPath: segment.path)) ?? [])
             .filter { RecordingFormat.stream(ofFile: $0) == stream }
@@ -247,57 +256,100 @@ struct ProbeStreamData {
         }
         var picked: [String] = []
         var budget = maxBytes
+        var loaded: Int64 = 0
         for (n, size) in sizes.reversed() {
             if !picked.isEmpty && budget - size < 0 { break }
             picked.insert(n, at: 0)
             budget -= size
+            loaded += size
         }
+
         var columns: [String] = ProbeFormat.header(of: stream).components(separatedBy: ",")
-        var rows: [[String]] = []
+        let isHealth = stream == ProbeFormat.health
+        var rows: [(Double, [Float])] = []
+        var newest: [String] = []
+        var health: [String: TimeSeries] = [:]
+        var units: [String: String] = [:]
         var lines = 0
         for n in picked {
-            guard let text = try? String(contentsOf: segment.appendingPathComponent(n), encoding: .utf8) else { continue }
-            var first = true
-            for line in text.split(separator: "\n", omittingEmptySubsequences: true) {
-                if first {
-                    first = false
-                    if RecordingFormat.lineTime(line) == nil {
-                        columns = line.components(separatedBy: ",")
-                        continue
+            autoreleasepool {
+                guard let text = try? String(contentsOf: segment.appendingPathComponent(n), encoding: .utf8) else { return }
+                var first = true
+                for line in text.split(separator: "\n", omittingEmptySubsequences: true) {
+                    if first {
+                        first = false
+                        if RecordingFormat.lineTime(line) == nil {
+                            columns = line.components(separatedBy: ",")
+                            continue
+                        }
                     }
+                    let fields = line.split(separator: ",", omittingEmptySubsequences: false)
+                    guard let t = fields.first.flatMap({ Double($0) }) else { continue }
+                    lines += 1
+                    if isHealth {
+                        // unix_start,unix_end,type,value,unit,source,device
+                        if fields.count >= 5, let v = Double(fields[3]) {
+                            let type = String(fields[2])
+                            var s = health[type] ?? TimeSeries()
+                            s.t.append(t)
+                            s.v.append(v)
+                            health[type] = s
+                            units[type] = String(fields[4])
+                        }
+                    } else {
+                        var row = [Float](repeating: .nan, count: fields.count)
+                        for k in 1..<max(1, fields.count) { row[k] = Float(fields[k]) ?? .nan }
+                        rows.append((t, row))
+                    }
+                    if newest.count >= 40 { newest.removeFirst() }
+                    newest.append(String(line))
                 }
-                lines += 1
-                rows.append(line.components(separatedBy: ","))
             }
-            if rows.count > limit * 2 { rows.removeFirst(rows.count - limit) }
         }
-        if rows.count > limit { rows.removeFirst(rows.count - limit) }
-        return ProbeStreamData(columns: columns, rows: rows, totalLines: lines, bytes: total)
+        // chunks can overlap after a restart, and the health backfill comes in any order: sort by time
+        rows.sort { $0.0 < $1.0 }
+        for (type, s) in health {
+            let order = s.t.indices.sorted { s.t[$0] < s.t[$1] }
+            health[type] = TimeSeries(t: order.map { s.t[$0] }, v: order.map { s.v[$0] })
+        }
+        var values: [[Float]] = Array(repeating: [], count: columns.count)
+        for k in 0..<columns.count { values[k].reserveCapacity(rows.count) }
+        for (_, row) in rows {
+            for k in 0..<columns.count { values[k].append(k < row.count ? row[k] : .nan) }
+        }
+        return ProbeStreamData(columns: columns, times: rows.map { $0.0 }, values: values, newest: newest,
+                               totalLines: lines, bytes: total, loadedBytes: loaded, health: health, healthUnits: units)
     }
 
-    /// the numeric columns (besides the time), for the chart's picker
+    /// the numeric columns besides the time (a column counts when its newest values are numbers)
     var numericColumns: [Int] {
-        guard let sample = rows.last else { return [] }
+        guard !times.isEmpty else { return [] }
         var out: [Int] = []
-        for i in 1..<max(1, columns.count) where i < sample.count {
-            if Double(sample[i]) != nil { out.append(i) }
+        for k in 1..<max(1, columns.count) {
+            let col = values[k]
+            let tail = col.suffix(50)
+            if tail.contains(where: { !$0.isNaN }) { out.append(k) }
         }
         return out
     }
 
-    /// (time, value) of one column, thinned to at most `points`
-    func series(column: Int, points: Int = 1500) -> [(Date, Double)] {
-        let step = max(1, rows.count / points)
-        var out: [(Date, Double)] = []
-        out.reserveCapacity(min(rows.count, points + 1))
-        var i = 0
-        while i < rows.count {
-            let r = rows[i]
-            if r.count > column, let t = Double(r[0]), let v = Double(r[column]) {
-                out.append((Date(timeIntervalSince1970: t), v))
-            }
-            i += step
+    /// one column as a chartable series
+    func series(column k: Int) -> TimeSeries {
+        guard k < values.count else { return TimeSeries() }
+        return TimeSeries(t: times, v: values[k].map { Double($0) })
+    }
+
+    /// the unit in a column name ("pressure_kpa" -> "kPa", "speed_mps" -> "m/s"), for the axis
+    static func unit(of column: String) -> String {
+        let map: [String: String] = ["kpa": "kPa", "m": "m", "mps": "m/s", "deg": "°", "g": "g", "s": "s", "mb": "MB",
+                                     "ut": "µT", "acc": "m", "sps": "steps/s", "spm": "s/m"]
+        guard let last = column.split(separator: "_").last, column.contains("_") else {
+            if ["ax", "ay", "az", "gx", "gy", "gz", "x", "y", "z"].contains(column) { return "g" }
+            if ["rx", "ry", "rz"].contains(column) { return "rad/s" }
+            if ["roll", "pitch", "yaw"].contains(column) { return "rad" }
+            if ["mx", "my", "mz"].contains(column) { return "µT" }
+            return ""
         }
-        return out
+        return map[String(last)] ?? ""
     }
 }

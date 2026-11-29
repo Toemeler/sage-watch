@@ -48,7 +48,10 @@ async def walk(afc, top):
         if name in (".", ".."):
             continue
         full = posixpath.join(top, name)
-        info = await afc.stat(full)
+        try:
+            info = await afc.stat(full)
+        except Exception:
+            continue                    # gone meanwhile (the app replaced or deleted it)
         if info.get("st_ifmt") == "S_IFDIR":
             out += await walk(afc, full)
         else:
@@ -68,7 +71,11 @@ async def pull(lockdown, folders, dest):
                     skipped += 1
                     continue
                 local.parent.mkdir(parents=True, exist_ok=True)
-                data = await afc.get_file_contents(remote)
+                try:
+                    data = await afc.get_file_contents(remote)
+                except Exception as error:
+                    print(f"  skipped {remote}: {error}")
+                    continue
                 tmp = local.with_suffix(local.suffix + ".part")
                 tmp.write_bytes(data)
                 os.replace(tmp, local)

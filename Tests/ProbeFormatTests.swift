@@ -48,9 +48,47 @@ final class ProbeFormatTests: XCTestCase {
         try "\(header)\n12.000,101.1,0.2\n".write(to: dir.appendingPathComponent("probe-baro_20261128-120200.csv"), atomically: true, encoding: .utf8)
         let d = ProbeStreamData.load(segment: dir, stream: ProbeFormat.pressure)
         XCTAssertEqual(d.totalLines, 3)
-        XCTAssertEqual(d.rows.map { $0[0] }, ["10.000", "11.000", "12.000"])
+        XCTAssertEqual(d.times, [10, 11, 12])
         XCTAssertEqual(d.numericColumns, [1, 2])
-        XCTAssertEqual(d.series(column: 1).map(\.1), [101.3, 101.2, 101.1])
+        let s = d.series(column: 1)
+        XCTAssertEqual(s.t, [10, 11, 12])
+        for (got, want) in zip(s.v, [101.3, 101.2, 101.1]) { XCTAssertEqual(got, want, accuracy: 1e-4) }
+        XCTAssertEqual(d.newest.count, 3)
+    }
+
+    func testHealthStreamSplitsByType() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("probe-health-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let text = ProbeFormat.healthHeader + "\n"
+            + "20.000,25.000,HeartRate,70.0000,count/min,Watch,Watch\n"
+            + "10.000,15.000,HeartRate,60.0000,count/min,Watch,Watch\n"
+            + "12.000,12.000,RespiratoryRate,14.0000,count/min,Watch,Watch\n"
+        try text.write(to: dir.appendingPathComponent("probe-health_20261128-120000.csv"), atomically: true, encoding: .utf8)
+        let d = ProbeStreamData.load(segment: dir, stream: ProbeFormat.health)
+        XCTAssertEqual(d.health["HeartRate"]?.t, [10, 20])          // sorted by time
+        XCTAssertEqual(d.health["HeartRate"]?.v, [60, 70])
+        XCTAssertEqual(d.health["RespiratoryRate"]?.v, [14])
+        XCTAssertEqual(d.healthUnits["HeartRate"], "count/min")
+    }
+
+    func testWindowStatsAreExactAndPeaksSurviveThinning() {
+        var s = TimeSeries()
+        for i in 0..<100_000 {
+            s.t.append(Double(i) / 100)
+            s.v.append(i == 54_321 ? 50 : sin(Double(i) / 1000))
+        }
+        let (points, stats) = SeriesWindow.cut(s, from: 0, to: 1000, buckets: 300)
+        XCTAssertEqual(stats.n, 100_000)
+        XCTAssertEqual(stats.max, 50)
+        XCTAssertLessThanOrEqual(points.count, 602)
+        XCTAssertTrue(points.contains { $0.v == 50 }, "a one-sample spike must still be drawn")
+        // a narrow window: every sample, plus one neighbour on each side for the line to reach the edge
+        let (few, part) = SeriesWindow.cut(s, from: 10, to: 10.05, buckets: 300)
+        XCTAssertEqual(part.n, 6)
+        XCTAssertEqual(few.count, 8)
+        XCTAssertEqual(SeriesWindow.nearest(s, 10.004), 1000)
+        XCTAssertEqual(SeriesWindow.padded(5, 5).contains(5), true)
     }
 
     func testZipExportSplitsBelowTheLimit() throws {
