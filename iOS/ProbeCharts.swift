@@ -1,22 +1,51 @@
 import SwiftUI
 
-/// One live value's history (one point a second, up to an hour) in the science chart.
+/// One live value: everything saved on this iPhone (live log, and for Health values the recorded samples)
+/// followed by what arrives now, in the science chart.
 struct ProbeKeyChart: View {
     let key: String
     @ObservedObject private var store = ProbeStore.shared
+    @State private var saved: TimeSeries?
 
     var body: some View {
-        let history: [(Date, Double)] = store.history[key] ?? []
-        var series = TimeSeries()
-        series.t = history.map { $0.0.timeIntervalSince1970 }
-        series.v = history.map { $0.1 }
+        let series = merged()
         let unit: String = store.units[key] ?? ""
-        return ScienceChart(title: ProbeStore.label(of: key), unit: unit, series: series, live: true, presets: ChartPreset.live)
-            .padding(.horizontal, 12)
-            .padding(.top, 4)
-            .frame(maxHeight: .infinity, alignment: .top)
-            .navigationTitle(ProbeStore.label(of: key))
-            .navigationBarTitleDisplayMode(.inline)
+        return VStack(alignment: .leading, spacing: 4) {
+            ScienceChart(title: ProbeStore.label(of: key), unit: unit, series: series, live: true, presets: ChartPreset.liveWithHistory)
+            if saved == nil {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text("Loading the saved history…").font(.caption2).foregroundStyle(.secondary)
+                }
+            } else if let first = series.t.first {
+                Text("\(series.t.count.formatted()) values since \(Date(timeIntervalSince1970: first).formatted(date: .abbreviated, time: .shortened))")
+                    .font(.caption2).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 4)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .navigationTitle(ProbeStore.label(of: key))
+        .navigationBarTitleDisplayMode(.inline)
+        .task {
+            let k = key
+            saved = await Task.detached(priority: .userInitiated) { ProbeStore.savedHistory(key: k) }.value
+        }
+    }
+
+    /// the saved history, then the values that arrived since (the log holds those too: no moment twice)
+    private func merged() -> TimeSeries {
+        let history: [(Date, Double)] = store.history[key] ?? []
+        var out = saved ?? TimeSeries()
+        let lastSaved = out.t.last ?? -Double.infinity
+        for (d, v) in history {
+            let t = d.timeIntervalSince1970
+            if t > lastSaved + 0.001 {
+                out.t.append(t)
+                out.v.append(v)
+            }
+        }
+        return out
     }
 }
 

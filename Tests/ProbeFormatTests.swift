@@ -139,6 +139,14 @@ final class ProbeFormatTests: XCTestCase {
         XCTAssertEqual(rows, ["1,a", "2,b", "3,c", "4,d"])
     }
 
+    func testSavedHistoryReadsTheLogLine() {
+        let line = #"{"gps.speed m\/s":1.5,"hk.HeartRate":72,"received":1795870117.4,"t":1795870117.2}"#
+        XCTAssertEqual(ProbeStore.number(after: ["\"hk.HeartRate\":"], in: line), 72)
+        XCTAssertEqual(ProbeStore.number(after: ["\"gps.speed m/s\":", "\"gps.speed m\\/s\":"], in: line), 1.5)
+        XCTAssertEqual(ProbeStore.number(after: ["\"received\":"], in: line), 1795870117.4)
+        XCTAssertNil(ProbeStore.number(after: ["\"hk.Missing\":"], in: line))
+    }
+
     func testReleaseTagBuildNumber() {
         XCTAssertEqual(Updater.build(ofTag: "v0.5.0-build.150"), 150)
         XCTAssertNil(Updater.build(ofTag: "v0.5.0"))

@@ -167,6 +167,67 @@ final class ProbeStore: ObservableObject {
         }
     }
 
+    // MARK: saved history
+
+    /// Everything saved on this iPhone for one live key: every snapshot in the live log (one a second while the
+    /// watch was near) and, for a Health value, every sample in the recorded runs (also when it was not near).
+    /// Blocking; call off the main thread.
+    static func savedHistory(key: String) -> TimeSeries {
+        var t: [Double] = []
+        var v: [Double] = []
+        let fm = FileManager.default
+        let logs = ((try? fm.contentsOfDirectory(at: logRoot, includingPropertiesForKeys: nil)) ?? [])
+            .filter { $0.pathExtension == "jsonl" }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+        // the log is JSON with sorted keys; JSONSerialization writes "/" as "\/"
+        let needles = ["\"" + key + "\":", "\"" + key.replacingOccurrences(of: "/", with: "\\/") + "\":"]
+        let received = "\"received\":"
+        for url in logs {
+            autoreleasepool {
+                guard let text = try? String(contentsOf: url, encoding: .utf8) else { return }
+                for line in text.split(separator: "\n", omittingEmptySubsequences: true) {
+                    guard let value = Self.number(after: needles, in: line),
+                          let at = Self.number(after: [received], in: line) else { continue }
+                    t.append(at)
+                    v.append(value)
+                }
+            }
+        }
+        if key.hasPrefix("hk.") {
+            let type = String(key.dropFirst(3))
+            for seg in (try? fm.contentsOfDirectory(at: Receiver.root, includingPropertiesForKeys: nil)) ?? []
+            where seg.lastPathComponent.hasPrefix(ProbeFormat.segmentPrefix) {
+                let d = ProbeStreamData.load(segment: seg, stream: ProbeFormat.health, maxBytes: 200_000_000)
+                if let s = d.health[type] {
+                    t += s.t
+                    v += s.v
+                }
+            }
+        }
+        // one series, by time, without the same moment twice (the backfill repeats samples across runs)
+        let order = t.indices.sorted { t[$0] < t[$1] }
+        var out = TimeSeries()
+        out.t.reserveCapacity(order.count)
+        out.v.reserveCapacity(order.count)
+        for i in order {
+            if let last = out.t.last, abs(last - t[i]) < 0.001, out.v.last == v[i] { continue }
+            out.t.append(t[i])
+            out.v.append(v[i])
+        }
+        return out
+    }
+
+    /// the number right after the first of `needles` found in `line` (nil when absent or not a number)
+    static func number<S: StringProtocol>(after needles: [String], in line: S) -> Double? {
+        for needle in needles {
+            guard let r = line.range(of: needle) else { continue }
+            var end = r.upperBound
+            while end < line.endIndex, line[end] != ",", line[end] != "}" { end = line.index(after: end) }
+            return Double(line[r.upperBound..<end].trimmingCharacters(in: .whitespaces))
+        }
+        return nil
+    }
+
     /// every day's live log as zips of at most 30 MB each; blocking, call off the main thread
     static func zipLog() throws -> [URL] {
         let files = ((try? FileManager.default.contentsOfDirectory(at: logRoot, includingPropertiesForKeys: nil)) ?? [])

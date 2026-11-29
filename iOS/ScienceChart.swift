@@ -397,6 +397,11 @@ struct ChartPreset: Identifiable, Hashable {
         ChartPreset(label: "1h", seconds: 3600), ChartPreset(label: "6h", seconds: 21_600),
         ChartPreset(label: "24h", seconds: 86_400), .all
     ]
+    static let liveWithHistory: [ChartPreset] = [
+        ChartPreset(label: "1m", seconds: 60), ChartPreset(label: "15m", seconds: 900),
+        ChartPreset(label: "1h", seconds: 3600), ChartPreset(label: "6h", seconds: 21_600),
+        ChartPreset(label: "24h", seconds: 86_400), .all
+    ]
     static let live: [ChartPreset] = [
         ChartPreset(label: "1m", seconds: 60), ChartPreset(label: "5m", seconds: 300),
         ChartPreset(label: "15m", seconds: 900), ChartPreset(label: "1h", seconds: 3600), .all
