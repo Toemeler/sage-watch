@@ -155,6 +155,22 @@ enum SmartThings {
                               body: ["commands": [["component": "main", "capability": "switch", "command": on ? "on" : "off"]]])
     }
 
+    /// on at this brightness (1-100) and colour temperature (K)
+    static func setLight(_ ips: [String], level: Int, kelvin: Int) async -> Bool {
+        let ids = ips.compactMap { auth?.devices[$0] }
+        guard !ids.isEmpty else { return false }
+        var ok = false
+        for id in ids {
+            let body: [String: Any] = ["commands": [
+                ["component": "main", "capability": "switch", "command": "on"],
+                ["component": "main", "capability": "switchLevel", "command": "setLevel", "arguments": [max(1, min(100, level))]],
+                ["component": "main", "capability": "colorTemperature", "command": "setColorTemperature", "arguments": [kelvin]],
+            ]]
+            if (try? await request("/devices/\(id)/commands", body: body)) != nil { ok = true }
+        }
+        return ok
+    }
+
     /// the first of these bulbs' state (nil: none reported)
     static func firstState(_ ips: [String]) async -> Bool? {
         for id in ips.compactMap({ auth?.devices[$0] }) { if let s = try? await isOn(id) { return s } }

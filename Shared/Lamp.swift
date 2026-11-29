@@ -12,6 +12,10 @@ enum LampLink {
     static let idKey = "lampID"
     static let reasonKey = "lampReason"
     static let targetKey = "lampTarget"  // Lamp.all or one bulb's IP
+    /// [commandKey: light, targetKey, levelKey: 10-100, kelvinKey: 2200-6500]: on at this brightness and colour
+    static let light = "light"
+    static let levelKey = "level"
+    static let kelvinKey = "kelvin"
 
     static let okKey = "ok"
     static let onKey = "on"

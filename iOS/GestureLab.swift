@@ -89,6 +89,7 @@ final class GestureLab: ObservableObject {
         guard WCSession.isSupported(), WCSession.default.activationState == .activated else { return }
         var c: [String: Any] = [LampLink.targetsKey: rawTargets, LampLink.namesKey: Lamp.names]
         if let a = SmartThings.auth, let data = try? JSONEncoder().encode(a) { c[SmartThings.key] = data }
+        c[WakePlan.key] = WakePlan.saved.data
         try? WCSession.default.updateApplicationContext(c)
     }
 

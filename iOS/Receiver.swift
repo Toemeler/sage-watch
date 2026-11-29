@@ -140,6 +140,19 @@ final class Receiver: NSObject, ObservableObject, WCSessionDelegate {
     }
 
     func session(_ session: WCSession, didReceiveMessage message: [String: Any], replyHandler: @escaping ([String: Any]) -> Void) {
+        if message[LampLink.commandKey] as? String == LampLink.light {
+            // the wake-up sunrise: on at a brightness and colour (setting it twice changes nothing)
+            let ips = Lamp.ips(message[LampLink.targetKey] as? String ?? Lamp.all)
+            let level = (message[LampLink.levelKey] as? Int) ?? 100
+            let kelvin = (message[LampLink.kelvinKey] as? Int) ?? 2700
+            Task { @MainActor in
+                let task = UIApplication.shared.beginBackgroundTask(withName: "lamp light")
+                let ok = await Lamp.set(ips, ["state": true, "dimming": max(10, min(100, level)), "temp": max(2200, min(6500, kelvin))])
+                replyHandler([LampLink.okKey: !ok.isEmpty, LampLink.countKey: ok.count, LampLink.totalKey: ips.count])
+                UIApplication.shared.endBackgroundTask(task)
+            }
+            return
+        }
         guard message[LampLink.commandKey] as? String == LampLink.toggle, let id = message[LampLink.idKey] as? String else {
             replyHandler([:])
             return

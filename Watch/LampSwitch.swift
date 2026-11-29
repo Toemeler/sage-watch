@@ -165,6 +165,38 @@ final class LampSwitch: ObservableObject {
         if !phoneReachable, SmartThings.covers(Lamp.ips(target_)) { viaCloud(id) } else { viaPhone(id) }
     }
 
+    // MARK: brightness and colour (the wake-up sunrise)
+
+    /// Tom's lamp on at this brightness and colour, quietly (no screen news). Through the iPhone when it is
+    /// reachable, SmartThings when not or when the iPhone has not answered in 2.5 s. Setting the same light twice
+    /// changes nothing, so both ways may run. (main thread)
+    func setLight(level: Int, kelvin: Int, note: String) {
+        let ips = Lamp.mine
+        var answered = false
+        let started = Date()
+        let viaCloud = {
+            guard SmartThings.covers(ips) else { return }
+            Task {
+                let ok = await SmartThings.setLight(ips, level: level, kelvin: kelvin)
+                await MainActor.run {
+                    DataProbe.shared.log("lamp", "\(note): \(level) % \(kelvin) K SmartThings \(ok ? "ok" : "failed"), \(Lamp.ms(since: started)) ms")
+                }
+            }
+        }
+        guard phoneReachable else { return viaCloud() }
+        let message: [String: Any] = [LampLink.commandKey: LampLink.light, LampLink.targetKey: Lamp.all,
+                                      LampLink.levelKey: level, LampLink.kelvinKey: kelvin]
+        WCSession.default.sendMessage(message, replyHandler: { reply in
+            DispatchQueue.main.async {
+                answered = true
+                let ok = reply[LampLink.okKey] as? Bool == true
+                DataProbe.shared.log("lamp", "\(note): \(level) % \(kelvin) K iPhone \(ok ? "ok" : "failed"), \(Lamp.ms(since: started)) ms")
+                if !ok { viaCloud() }
+            }
+        }, errorHandler: { _ in DispatchQueue.main.async { if !answered { answered = true; viaCloud() } } })
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.phoneGrace) { if !answered { answered = true; viaCloud() } }
+    }
+
     // MARK: through the iPhone
 
     private func viaPhone(_ id: String) {

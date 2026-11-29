@@ -8,6 +8,7 @@ import WatchConnectivity
 struct SensorGrid: View {
     @ObservedObject private var probe = DataProbe.shared
     @ObservedObject private var lamp = LampSwitch.shared
+    @ObservedObject private var wake = WakeAlarm.shared
 
     /// one source on the grid. `window`: how recent its last data must be (s); nil = any data since the probe started
     struct Dot: Identifiable {
@@ -44,15 +45,20 @@ struct SensorGrid: View {
         TimelineView(.periodic(from: .now, by: 1)) { tl in
             GeometryReader { geo in
                 let h = geo.size.height
-                VStack(spacing: h * 0.035) {
-                    header(tl.date)
-                        .frame(height: h * 0.2)
-                    LampButton()
-                        .frame(height: h * 0.24)
-                    grid(tl.date)
-                        .frame(maxHeight: .infinity)
+                if wake.ringing {
+                    StopButton(now: tl.date)
+                        .frame(width: geo.size.width, height: h)
+                } else {
+                    VStack(spacing: h * 0.035) {
+                        header(tl.date)
+                            .frame(height: h * 0.2)
+                        LampButton()
+                            .frame(height: h * 0.24)
+                        grid(tl.date)
+                            .frame(maxHeight: .infinity)
+                    }
+                    .frame(width: geo.size.width, height: h)
                 }
-                .frame(width: geo.size.width, height: h)
             }
         }
         // the system time in the top-right corner is hidden: the app shows its own, larger clock
@@ -74,12 +80,22 @@ struct SensorGrid: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.3)
             Spacer(minLength: 2)
-            Text(charging ? "⚡︎\(percent)" : percent)
-                .font(.system(size: 22, weight: .medium, design: .rounded))
-                .monospacedDigit()
-                .lineLimit(1)
-                .minimumScaleFactor(0.5)
-                .foregroundStyle(level >= 0 && level < 0.2 && !charging ? Color.red : Color.secondary)
+            VStack(alignment: .trailing, spacing: 0) {
+                Text(charging ? "⚡︎\(percent)" : percent)
+                    .font(.system(size: 22, weight: .medium, design: .rounded))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
+                    .foregroundStyle(level >= 0 && level < 0.2 && !charging ? Color.red : Color.secondary)
+                if !wake.status.isEmpty {
+                    Text(wake.status)
+                        .font(.system(size: 12, weight: .medium, design: .rounded))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                        .foregroundStyle(.orange)
+                }
+            }
         }
         .padding(.horizontal, 4)
     }
@@ -170,6 +186,39 @@ private struct LampButton: View {
             } else {
                 button
             }
+        }
+    }
+}
+
+/// While the wake-up alarm vibrates: the whole screen is the Stop button (Apple's double tap presses it; a hard
+/// shake stops it too). The lamp stays on.
+private struct StopButton: View {
+    let now: Date
+
+    var body: some View {
+        let button = Button {
+            WakeAlarm.shared.stop(.button)
+        } label: {
+            VStack(spacing: 6) {
+                Text(now.formatted(date: .omitted, time: .shortened))
+                    .font(.system(size: 44, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .minimumScaleFactor(0.5)
+                Text("Stop")
+                    .font(.system(size: 30, weight: .bold, design: .rounded))
+                Text("Good morning")
+                    .font(.system(size: 14, weight: .medium, design: .rounded))
+                    .opacity(0.7)
+            }
+            .foregroundStyle(.black)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.orange))
+        }
+        .buttonStyle(.plain)
+        if #available(watchOS 11.0, *) {
+            button.handGestureShortcut(.primaryAction)
+        } else {
+            button
         }
     }
 }

@@ -109,6 +109,7 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
         let quick = Self.quickPinch(LampSwitch.shared.kinds)
         LampSwitch.shared.probeDirect()
         LampSwitch.shared.keepFresh()
+        WakeAlarm.shared.start()
         queue.async {
             self.turnSamples = !towardsHand
             self.gestures.quickPinch2 = quick
@@ -390,6 +391,7 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
         gestureBuffer.append(sample)
         if gestureBuffer.count > 1500 { gestureBuffer.removeFirst(gestureBuffer.count - 1200) }
         if let hit = gestures.feed(sample) { gestureFired(hit) }
+        WakeAlarm.shared.motion(t: t, x: a.x + g.x, y: a.y + g.y, z: a.z + g.z)
         guard motionSamples % 2 == 0 else { return }       // the file and the snapshot: 50 Hz
         let q = d.attitude.quaternion
         let m = d.magneticField
@@ -844,7 +846,10 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
         queue.async {
             for (name, v, unit) in values {
                 self.latest["workout.\(name)"] = v
-                if name == "HeartRate" { self.seen["heart"] = Date().timeIntervalSince1970 }
+                if name == "HeartRate" {
+                    self.seen["heart"] = Date().timeIntervalSince1970
+                    WakeAlarm.shared.heartRate(t: Date().timeIntervalSince1970, bpm: v)
+                }
                 self.latest["unit.workout.\(name)"] = unit
             }
         }

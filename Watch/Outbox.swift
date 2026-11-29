@@ -126,7 +126,9 @@ final class Outbox: NSObject, ObservableObject, WCSessionDelegate {
         let targets = c[LampLink.targetsKey] as? [String: String]
         let names = c[LampLink.namesKey] as? [String: String]
         let cloud = c[SmartThings.key] as? Data
+        let wake = c[WakePlan.key] as? Data
         DispatchQueue.main.async {
+            if let wake { WakeAlarm.shared.setPlan(wake) }
             if let cloud { LampSwitch.shared.setCloud(cloud) }
             if let names { LampSwitch.shared.setNames(names) }
             if let targets { LampSwitch.shared.setTargets(targets) }
@@ -140,6 +142,14 @@ final class Outbox: NSObject, ObservableObject, WCSessionDelegate {
     }
 
     func session(_ session: WCSession, didReceiveMessage message: [String: Any]) {
+        if let seconds = message[WakeLink.testKey] as? Double {
+            DispatchQueue.main.async { WakeAlarm.shared.test(seconds: seconds) }
+            return
+        }
+        if message[WakeLink.stopKey] != nil {
+            DispatchQueue.main.async { WakeAlarm.shared.stop(.button) }
+            return
+        }
         guard let command = message[ProbeLink.commandKey] as? String else { return }
         DispatchQueue.main.async { _ = DataProbe.shared.handle(command) }
     }
