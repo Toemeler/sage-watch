@@ -30,8 +30,6 @@ struct SensorGrid: View {
         Dot(id: "HRV", key: "hk.HeartRateVariabilitySDNN", window: nil),
         Dot(id: "Beats", key: ProbeFormat.beats, window: nil),
         Dot(id: "Breath", key: "hk.RespiratoryRate", window: nil),
-        Dot(id: "RestHR", key: "hk.RestingHeartRate", window: nil),
-        Dot(id: "Temp", key: "hk.AppleSleepingWristTemperature", window: nil),
         Dot(id: "Sleep", key: "hk.SleepAnalysis", window: nil),
         Dot(id: "Status", key: ProbeFormat.device, window: 30),
         Dot(id: "Backup", key: "recorder", window: nil),
@@ -54,8 +52,11 @@ struct SensorGrid: View {
                             .frame(height: h * 0.2)
                         LampButton()
                             .frame(height: h * 0.24)
+                        // the dots: a smaller square, centred
+                        let side = min(geo.size.width * 0.8, h * 0.47)
                         grid(tl.date)
-                            .frame(maxHeight: .infinity)
+                            .frame(width: side, height: side)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                     .frame(width: geo.size.width, height: h)
                 }
@@ -122,11 +123,11 @@ struct SensorGrid: View {
         VStack(spacing: 1) {
             Circle()
                 .fill(ok ? Color.green : Color.red)
-                .frame(width: 11, height: 11)
+                .frame(width: 8, height: 8)
             Text(dot.id)
-                .font(.system(size: 9))
+                .font(.system(size: 8))
                 .lineLimit(1)
-                .minimumScaleFactor(0.7)
+                .minimumScaleFactor(0.6)
                 .foregroundStyle(.secondary)
         }
         .accessibilityElement()

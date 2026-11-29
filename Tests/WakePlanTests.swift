@@ -114,3 +114,51 @@ final class WakePlanTests: XCTestCase {
         XCTAssertEqual(last, .latest)
     }
 }
+
+final class WakeExtrasTests: XCTestCase {
+    func testEveryPatternIsPlayable() {
+        XCTAssertGreaterThanOrEqual(AlarmPattern.all.count, 10)
+        XCTAssertEqual(Set(AlarmPattern.all.map(\.id)).count, AlarmPattern.all.count)
+        for p in AlarmPattern.all {
+            XCTAssertFalse(p.phases.isEmpty, p.id)
+            XCTAssertEqual(p.phases.last?.until, .infinity, p.id)
+            XCTAssertEqual(p.phases.map(\.until), p.phases.map(\.until).sorted(), p.id)
+            for ph in p.phases {
+                XCTAssertGreaterThan(ph.gap, 0.3, p.id)
+                XCTAssertFalse(ph.taps.isEmpty, p.id)
+                XCTAssertLessThan(ph.taps.keys.max() ?? 0, ph.gap, "\(p.id): a burst must end before the next")
+            }
+        }
+        XCTAssertEqual(AlarmPattern.named("nope"), AlarmPattern.standard)
+        XCTAssertEqual(AlarmPattern.named("gentle").phase(at: 45).taps[0], .up)
+        XCTAssertEqual(AlarmPattern.named("gentle").phase(at: 999).taps[0], .notification)
+    }
+
+    func testOldSavedPlanKeepsItsValues() throws {
+        let old = #"{"enabled":true,"cycles":5,"latest":420,"window":20,"sunrise":25,"armFrom":1200,"vibrate":false,"ringMinutes":3}"#
+        let p = try XCTUnwrap(WakePlan.decode(Data(old.utf8)))
+        XCTAssertEqual(p.cycles, 5)
+        XCTAssertEqual(p.latest, 420)
+        XCTAssertFalse(p.vibrate)
+        XCTAssertEqual(p.pattern, AlarmPattern.standard.id)     // new fields: defaults
+        XCTAssertTrue(p.naps)
+        XCTAssertEqual(p.napEarliest, 70)
+    }
+
+    func testNapTimesAndWindow() {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "Europe/Zurich")!
+        let d = { (h: Int, m: Int) in cal.date(from: DateComponents(year: 2026, month: 11, day: 30, hour: h, minute: m))! }
+        var p = WakePlan()
+        XCTAssertTrue(p.napTime(d(14, 0), calendar: cal))
+        XCTAssertFalse(p.napTime(d(8, 59), calendar: cal))
+        XCTAssertFalse(p.napTime(d(20, 0), calendar: cal))          // the night watch takes over
+        p.naps = false
+        XCTAssertFalse(p.napTime(d(14, 0), calendar: cal))
+        let w = WakePlan().napWindow(onset: d(14, 0))
+        XCTAssertEqual(w.opens, d(15, 10))
+        XCTAssertEqual(w.closes, d(15, 40))
+        p.napEarliest = 95; p.napLatest = 90                       // never narrower than 10 min
+        XCTAssertEqual(p.napWindow(onset: d(14, 0)).closes, d(15, 45))
+    }
+}

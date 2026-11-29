@@ -24,6 +24,17 @@ struct WakePlan: Codable, Equatable {
     var vibrate = true
     /// the vibration stops by itself after this many minutes
     var ringMinutes = 5.0
+    /// the vibration (AlarmPattern id)
+    var pattern = AlarmPattern.standard.id
+    /// naps: during the day the watch notices when you fall asleep and wakes you after one cycle
+    var naps = true
+    /// a nap is looked for from this time (minutes after midnight, 09:00) until `armFrom`
+    var napFrom = 540.0
+    /// the nap's wake window, minutes after falling asleep (from main: 70-100)
+    var napEarliest = 70.0
+    var napLatest = 100.0
+    /// the lamp goes on (full) when a nap alarm goes off
+    var napLight = false
 
     static let key = "wakePlan"
     static let defaultCycle = 90.0
@@ -31,6 +42,43 @@ struct WakePlan: Codable, Equatable {
     /// the lamp's range during the sunrise
     static let levels = (from: 10, to: 100)
     static let kelvins = (from: 2200, to: 4200)
+
+    init() {}
+
+    /// older saved plans lack newer fields: those take their defaults
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = WakePlan()
+        enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? d.enabled
+        cycles = try c.decodeIfPresent(Int.self, forKey: .cycles) ?? d.cycles
+        cycleMinutes = try c.decodeIfPresent(Double.self, forKey: .cycleMinutes)
+        latest = try c.decodeIfPresent(Double.self, forKey: .latest) ?? d.latest
+        window = try c.decodeIfPresent(Double.self, forKey: .window) ?? d.window
+        sunrise = try c.decodeIfPresent(Double.self, forKey: .sunrise) ?? d.sunrise
+        armFrom = try c.decodeIfPresent(Double.self, forKey: .armFrom) ?? d.armFrom
+        vibrate = try c.decodeIfPresent(Bool.self, forKey: .vibrate) ?? d.vibrate
+        ringMinutes = try c.decodeIfPresent(Double.self, forKey: .ringMinutes) ?? d.ringMinutes
+        pattern = try c.decodeIfPresent(String.self, forKey: .pattern) ?? d.pattern
+        naps = try c.decodeIfPresent(Bool.self, forKey: .naps) ?? d.naps
+        napFrom = try c.decodeIfPresent(Double.self, forKey: .napFrom) ?? d.napFrom
+        napEarliest = try c.decodeIfPresent(Double.self, forKey: .napEarliest) ?? d.napEarliest
+        napLatest = try c.decodeIfPresent(Double.self, forKey: .napLatest) ?? d.napLatest
+        napLight = try c.decodeIfPresent(Bool.self, forKey: .napLight) ?? d.napLight
+    }
+
+    /// whether a nap is looked for at `now` (between `napFrom` and `armFrom`)
+    func napTime(_ now: Date, calendar: Calendar = .current) -> Bool {
+        guard naps else { return false }
+        let c = calendar.dateComponents([.hour, .minute], from: now)
+        let m = Double((c.hour ?? 0) * 60 + (c.minute ?? 0))
+        return m >= napFrom && m < armFrom
+    }
+
+    /// a nap's wake window after falling asleep at `onset`
+    func napWindow(onset: Date) -> (opens: Date, closes: Date) {
+        let latest = max(napLatest, napEarliest + 10)
+        return (onset.addingTimeInterval(napEarliest * 60), onset.addingTimeInterval(latest * 60))
+    }
 
     static func decode(_ data: Data?) -> WakePlan? { data.flatMap { try? JSONDecoder().decode(WakePlan.self, from: $0) } }
     var data: Data { (try? JSONEncoder().encode(self)) ?? Data() }
@@ -111,4 +159,6 @@ enum WakeLink {
     static let testKey = "wakeTest"
     /// [stopKey: true]: stop the alarm
     static let stopKey = "wakeStop"
+    /// [previewKey: pattern id]: play that vibration for 12 s (its whole climb, sped up)
+    static let previewKey = "wakePreview"
 }

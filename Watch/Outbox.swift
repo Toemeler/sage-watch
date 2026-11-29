@@ -146,6 +146,10 @@ final class Outbox: NSObject, ObservableObject, WCSessionDelegate {
             DispatchQueue.main.async { WakeAlarm.shared.test(seconds: seconds) }
             return
         }
+        if let id = message[WakeLink.previewKey] as? String {
+            DispatchQueue.main.async { WakeAlarm.shared.preview(id) }
+            return
+        }
         if message[WakeLink.stopKey] != nil {
             DispatchQueue.main.async { WakeAlarm.shared.stop(.button) }
             return

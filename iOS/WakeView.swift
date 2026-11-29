@@ -33,6 +33,42 @@ struct WakeView: View {
                 Text("In the light-moment window the watch wakes you at the end of a cycle (you stir, or your heart rate rises), at the planned time at the latest. The lamp (Tom) brightens from warm and dim to bright over the sunrise and is full at the planned wake; if the alarm goes off earlier it goes to full at once. Stop: the Stop button, double tap, or a hard shake.")
             }
             Section {
+                ForEach(AlarmPattern.all) { pattern in
+                    HStack(spacing: 10) {
+                        Image(systemName: plan.pattern == pattern.id ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(plan.pattern == pattern.id ? Color.orange : Color.secondary)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(pattern.name)
+                            Text(pattern.note).font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button {
+                            send([WakeLink.previewKey: pattern.id], "Watch: \(pattern.name) for 12 s.")
+                        } label: {
+                            Image(systemName: "play.circle")
+                                .font(.title3)
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                    .contentShape(Rectangle())
+                    .onTapGesture { plan.pattern = pattern.id }
+                }
+            } header: {
+                Text("Vibration")
+            } footer: {
+                Text("Only vibration, no ringtone. ▶ plays it on the watch (its whole climb in 12 s). The watch adds a faint tick to some taps unless it is in Silent mode (Control Centre, bell): with Silent mode on, only the vibration is left.")
+            }
+            Section {
+                Toggle("Notice naps", isOn: $plan.naps)
+                Stepper("Wake from \(Int(plan.napEarliest)) min after falling asleep", value: $plan.napEarliest, in: 50...90, step: 5)
+                Stepper("At \(Int(max(plan.napLatest, plan.napEarliest + 10))) min at the latest", value: $plan.napLatest, in: 60...130, step: 5)
+                Toggle("Lamp on after a nap", isOn: $plan.napLight)
+            } header: {
+                Text("Naps")
+            } footer: {
+                Text("Between \(Self.clock(plan.napFrom)) and \(Self.clock(plan.armFrom)) the watch notices when you fall asleep (still for 10 minutes and your heart rate at least 3 bpm lower than before, so sitting still is not taken for a nap) and wakes you after one cycle, at the first light moment in that window. After a nap, the next one is looked for an hour later.")
+            }
+            Section {
                 Button("Test: the morning in one minute") { send([WakeLink.testKey: 60.0], "Watch: sunrise for 60 s, then the alarm (30 s).") }
                 Button("Stop the alarm", role: .destructive) { send([WakeLink.stopKey: true], "Stop sent.") }
                 if let note { Text(note).font(.footnote).foregroundStyle(.secondary) }
