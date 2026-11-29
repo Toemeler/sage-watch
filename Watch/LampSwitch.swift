@@ -72,9 +72,25 @@ final class LampSwitch: ObservableObject {
 
     /// the SmartThings sign-in from the iPhone's application context (main thread)
     func setCloud(_ data: Data) {
-        if SmartThings.adopt(data) { DataProbe.shared.log("lamp", "SmartThings: signed in, \(SmartThings.auth?.devices.count ?? 0) lamp(s)") }
+        if SmartThings.adopt(data) {
+            DataProbe.shared.log("lamp", "SmartThings: signed in, \(SmartThings.auth?.devices.count ?? 0) lamp(s)")
+            lastFresh = .distantPast
+            keepFresh()
+        }
         cloud = SmartThings.auth != nil
         names = Lamp.names
+    }
+
+    /// renews the SmartThings access when it runs out soon (each renewal also extends the renewal itself), so the
+    /// login stays alive even when the lamp is not used for weeks; at most once an hour
+    private var lastFresh = Date.distantPast
+    func keepFresh() {
+        guard SmartThings.auth != nil, Date().timeIntervalSince(lastFresh) > 3600 else { return }
+        lastFresh = Date()
+        Task {
+            do { _ = try await SmartThings.token() }
+            catch { await MainActor.run { DataProbe.shared.log("lamp", "SmartThings renewal: \(error)") } }
+        }
     }
 
     /// tries the bulbs from the watch once, quietly (main thread)

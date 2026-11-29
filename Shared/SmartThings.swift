@@ -19,13 +19,15 @@ struct STAuth: Codable, Equatable {
     var devices: [String: String]
     /// bulb IP -> its SmartThings name
     var labels: [String: String]
+    /// where to renew (nil: SmartThings' default)
+    var tokenURL: String? = nil
 }
 
 enum SmartThings {
     /// UserDefaults and application-context key (JSON of STAuth)
     static let key = "smartThings"
     static let api = "https://api.smartthings.com/v1"
-    static let tokenURL = URL(string: "https://api.smartthings.com/oauth/token")!
+    static let tokenURL = URL(string: "https://auth-global.api.smartthings.com/oauth/token")!
 
     static var auth: STAuth? {
         get { decode(UserDefaults.standard.data(forKey: key)) }
@@ -83,7 +85,8 @@ enum SmartThings {
         var running: Task<String, Error>?
         func token() async throws -> String {
             guard let a = SmartThings.auth else { throw Failure.notSetUp }
-            if a.expires - Date().timeIntervalSince1970 > 600 { return a.accessToken }
+            // renew when less than half the access time is left (keeps the renewal chain alive with daily use)
+            if a.expires - Date().timeIntervalSince1970 > 12 * 3600 { return a.accessToken }
             if let running { return try await running.value }
             let t = Task { try await SmartThings.renew(a) }
             running = t
@@ -96,10 +99,12 @@ enum SmartThings {
     static func token() async throws -> String { try await tokens.token() }
 
     private static func renew(_ a: STAuth) async throws -> String {
-        var req = URLRequest(url: tokenURL)
+        var req = URLRequest(url: a.tokenURL.flatMap(URL.init(string:)) ?? tokenURL)
         req.httpMethod = "POST"
-        let basic = Data("\(a.clientId):\(a.clientSecret)".utf8).base64EncodedString()
-        req.setValue("Basic \(basic)", forHTTPHeaderField: "Authorization")
+        if !a.clientSecret.isEmpty {        // a public client (no secret) sends only its id
+            let basic = Data("\(a.clientId):\(a.clientSecret)".utf8).base64EncodedString()
+            req.setValue("Basic \(basic)", forHTTPHeaderField: "Authorization")
+        }
         req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         req.httpBody = form(["grant_type": "refresh_token", "client_id": a.clientId, "refresh_token": a.refreshToken])
         let (data, resp) = try await session.data(for: req)

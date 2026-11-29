@@ -108,6 +108,7 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
             || (device.wristLocation == .right && device.crownOrientation == .left)
         let quick = Self.quickPinch(LampSwitch.shared.kinds)
         LampSwitch.shared.probeDirect()
+        LampSwitch.shared.keepFresh()
         queue.async {
             self.turnSamples = !towardsHand
             self.gestures.quickPinch2 = quick

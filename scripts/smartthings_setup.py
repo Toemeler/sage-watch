@@ -11,6 +11,12 @@ Steps (run with the pymobiledevice3 python, which can also copy the result onto 
                                                    # the app passes it to the watch the next time it is opened
     python scripts/smartthings_setup.py test       # switches nothing: renews once and reads Tom's lamp
 
+Since 31 Aug 2026 Samsung no longer lets accounts register new apps (the "app" step answers 403). Instead:
+
+    python scripts/smartthings_setup.py cli        # takes over the login of Samsung's own command-line tool (sign in first:
+                                                   # npx.cmd @smartthings/cli devices), renews it once -> out/smartthings.json;
+                                                   # from then on only the watch renews it (the tool on the PC loses its login)
+
 Only Tom's lamp goes in (the watch never switches the others). The tokens stay in out/ (not in git).
 """
 import base64
@@ -103,10 +109,34 @@ def code(c):
     print("signed in; lamp(s):", auth["labels"], "->", AUTH)
 
 
+CLI_CLIENT = "d18cf96e-c626-4433-bf51-ddbb10c5d1ed"            # Samsung's command-line tool (a public client)
+CLI_TOKEN_URL = "https://auth-global.api.smartthings.com/oauth/token"
+
+
+def cli():
+    import os
+    path = Path(os.path.expandvars(r"%LOCALAPPDATA%\@smartthings\cli\Data\credentials.json"))
+    cred = json.loads(path.read_text())["default:api.smartthings.com"]
+    status, r = http(CLI_TOKEN_URL, urllib.parse.urlencode({"grant_type": "refresh_token", "client_id": CLI_CLIENT,
+                                                            "refresh_token": cred["refreshToken"]}).encode(),
+                     {"Content-Type": "application/x-www-form-urlencoded"}, "POST")
+    if status != 200:
+        sys.exit(f"renewal failed ({status}): {r}")
+    auth = {"clientId": CLI_CLIENT, "clientSecret": "", "accessToken": r["access_token"], "refreshToken": r["refresh_token"],
+            "expires": time.time() + float(r.get("expires_in", 86400)), "issued": time.time(),
+            "devices": devices(r["access_token"]), "labels": dict(LAMPS), "tokenURL": CLI_TOKEN_URL}
+    AUTH.write_text(json.dumps(auth, indent=1))
+    print(f"taken over; renewal works (valid {int(float(r.get('expires_in', 0)) / 3600)} h); lamp(s): {auth['labels']} -> {AUTH}")
+
+
 def test():
     auth = json.loads(AUTH.read_text())
     t = time.time()
-    status, r = token_call(auth, {"grant_type": "refresh_token", "refresh_token": auth["refreshToken"], "client_id": auth["clientId"]})
+    if auth.get("clientSecret"):
+        status, r = token_call(auth, {"grant_type": "refresh_token", "refresh_token": auth["refreshToken"], "client_id": auth["clientId"]})
+    else:
+        status, r = http(auth.get("tokenURL", CLI_TOKEN_URL), urllib.parse.urlencode({"grant_type": "refresh_token", "client_id": auth["clientId"],
+                         "refresh_token": auth["refreshToken"]}).encode(), {"Content-Type": "application/x-www-form-urlencoded"}, "POST")
     if status != 200:
         sys.exit(f"renewal failed ({status}): {r}")
     print(f"renewed in {int((time.time() - t) * 1000)} ms; new renewal token: {'yes' if r.get('refresh_token') != auth['refreshToken'] else 'no'}")
@@ -154,4 +184,4 @@ def push():
 
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
-    {"app": app, "url": url, "push": push, "test": test}.get(cmd, lambda: code(sys.argv[2]) if cmd == "code" and len(sys.argv) > 2 else sys.exit(__doc__))()
+    {"app": app, "url": url, "push": push, "test": test, "cli": cli}.get(cmd, lambda: code(sys.argv[2]) if cmd == "code" and len(sys.argv) > 2 else sys.exit(__doc__))()
