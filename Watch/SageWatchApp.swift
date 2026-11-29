@@ -15,6 +15,13 @@ struct SageWatchApp: App {
                     DataProbe.shared.start()            // no-op while running
                     Outbox.shared.resendAll()
                 }
+                // the watch-face complication: sagedata://lamp/toggle?target=all
+                .onOpenURL { url in
+                    guard url.scheme == "sagedata", url.host == "lamp" else { return }
+                    let target = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                        .queryItems?.first(where: { $0.name == "target" })?.value ?? Lamp.all
+                    LampSwitch.shared.toggle(target: target, reason: "watch face")
+                }
         }
     }
 }

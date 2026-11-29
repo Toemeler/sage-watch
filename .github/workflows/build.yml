@@ -52,6 +52,7 @@ jobs:
           WATCH="$APP/Watch/SageWatch.app"
           test -d "$WATCH" || { echo "::error::watch app not embedded"; exit 1; }
           python3 scripts/check_platform.py "$WATCH/SageWatch"
+          for X in "$WATCH"/PlugIns/*.appex; do if [ -d "$X" ]; then codesign -f -s - "$X"; fi; done
           codesign -f -s - --entitlements Watch/SageWatch.entitlements "$WATCH"
           codesign -f -s - --entitlements iOS/Sage.entitlements "$APP"
           mkdir -p out/Payload && cp -R "$APP" out/Payload/

@@ -34,12 +34,15 @@ enum Lamp {
     /// the bulbs (DHCP-reserved IPs)
     static let bulbs = ["192.168.0.148", "192.168.0.71", "192.168.0.219"]
 
-    /// a target meaning every bulb
+    /// the only bulbs the watch switches (Tom's own lamp); the others are left alone
+    static let mine = ["192.168.0.71"]
+
+    /// a target meaning all of the watch's bulbs
     static let all = "all"
 
-    /// the bulbs a target means (an unknown IP: all of them)
+    /// the bulbs a target means: one of the watch's bulbs, else all of them (never the others' lamps)
     static func ips(_ target: String) -> [String] {
-        bulbs.contains(target) ? [target] : bulbs
+        mine.contains(target) ? [target] : mine
     }
 
     /// the bulbs' names, set on the iPhone (the watch gets a copy)
@@ -50,11 +53,12 @@ enum Lamp {
 
     static func name(_ ip: String) -> String {
         if let n = names[ip], !n.isEmpty { return n }
+        if let n = SmartThings.auth?.labels[ip], !n.isEmpty { return n }
         return "Lamp \((bulbs.firstIndex(of: ip) ?? 0) + 1)"
     }
 
     static func targetName(_ target: String) -> String {
-        bulbs.contains(target) ? name(target) : "All lamps"
+        mine.count == 1 ? name(mine[0]) : (mine.contains(target) ? name(target) : "My lamps")
     }
 
     /// one attempt's outcome: the bulb's result, or why there is none

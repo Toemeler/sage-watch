@@ -64,10 +64,32 @@ targets:
         NSMotionUsageDescription: The data probe records motion, the barometer, steps and activity and sends them to your iPhone. Nothing leaves your devices.
         WKBackgroundModes: [workout-processing]
         NSLocalNetworkUsageDescription: Sage Data switches your WiZ lamps on your home network when the watch detects the lamp gesture.
+        CFBundleURLTypes:
+          - CFBundleURLName: dev.sage.lamp
+            CFBundleURLSchemes: [sagedata]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.sage.companion.watchkitapp
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        TARGETED_DEVICE_FAMILY: "4"
+    dependencies:
+      - target: SageWatchWidget
+  SageWatchWidget:
+    type: app-extension
+    platform: watchOS
+    sources:
+      - path: WatchWidget
+    info:
+      path: WatchWidget/Info.plist
+      properties:
+        CFBundleDisplayName: Sage Lamp
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.sage.companion.watchkitapp.lamp
         TARGETED_DEVICE_FAMILY: "4"
   SageTests:
     type: bundle.unit-test

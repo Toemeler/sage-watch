@@ -125,7 +125,9 @@ final class Outbox: NSObject, ObservableObject, WCSessionDelegate {
     private func applyContext(_ c: [String: Any]) {
         let targets = c[LampLink.targetsKey] as? [String: String]
         let names = c[LampLink.namesKey] as? [String: String]
+        let cloud = c[SmartThings.key] as? Data
         DispatchQueue.main.async {
+            if let cloud { LampSwitch.shared.setCloud(cloud) }
             if let names { LampSwitch.shared.setNames(names) }
             if let targets { LampSwitch.shared.setTargets(targets) }
         }

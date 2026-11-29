@@ -10,7 +10,7 @@ actor LampSwitcher {
     private var inFlight: [String: Task<[String: Any], Never>] = [:]
     private var tail: Task<[String: Any], Never>?
 
-    func toggle(id: String, ips: [String] = Lamp.bulbs) async -> [String: Any] {
+    func toggle(id: String, ips: [String] = Lamp.mine) async -> [String: Any] {
         if let r = done[id] { return r }
         if let t = inFlight[id] { return await t.value }
         let previous = tail

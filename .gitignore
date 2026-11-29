@@ -6,3 +6,4 @@ DerivedData/
 .DS_Store
 *.ipa
 __pycache__/
+.venv/

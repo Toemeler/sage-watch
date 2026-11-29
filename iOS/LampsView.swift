@@ -107,6 +107,22 @@ struct LampsView: View {
             } footer: {
                 Text("Each gesture can switch all lamps or one. Silent: the watch only shows \"on\", \"off\" or \"failed\". It reaches the lamps itself when watchOS allows it (route \"direct\"), else through the iPhone.")
             }
+            Section {
+                HStack {
+                    Image(systemName: lab.cloudSignedIn == nil ? "icloud.slash" : "icloud")
+                        .foregroundStyle(lab.cloudSignedIn == nil ? Color.secondary : Color.yellow)
+                    if let t = lab.cloudSignedIn {
+                        Text("SmartThings: \(Lamp.mine.map(Lamp.name).joined(separator: ", ")) · signed in \(Date(timeIntervalSince1970: t).formatted(date: .abbreviated, time: .shortened))")
+                    } else {
+                        Text("SmartThings: not set up")
+                    }
+                }
+                .font(.subheadline)
+            } header: {
+                Text("Without the iPhone")
+            } footer: {
+                Text("The watch switches your lamp through SmartThings when the iPhone is not reachable (or does not answer in 2.5 s). Set up once on the PC: scripts/smartthings_setup.py. Only your lamp; the others are never switched from the watch.")
+            }
             Section("Last switches from the watch") {
                 if lab.lampLog.isEmpty { Text("None yet.").foregroundStyle(.secondary) }
                 ForEach(Array(lab.lampLog.suffix(12).reversed())) { e in
@@ -177,8 +193,8 @@ struct LampGesturesView: View {
                         Picker(selection: Binding(get: { lab.lampTargets[k] ?? "" },
                                                   set: { lab.setLamp(k, target: $0.isEmpty ? nil : $0) })) {
                             Text("Off").tag("")
-                            Text("All lamps").tag(Lamp.all)
-                            ForEach(Lamp.bulbs, id: \.self) { ip in Text(board.names[ip] ?? Lamp.name(ip)).tag(ip) }
+                            // the watch only switches its own lamp (Tom's); the others are left alone
+                            ForEach(Lamp.mine, id: \.self) { ip in Text(board.names[ip] ?? Lamp.name(ip)).tag(ip) }
                         } label: {
                             Text(k.title)
                         }

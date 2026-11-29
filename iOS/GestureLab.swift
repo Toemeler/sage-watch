@@ -85,9 +85,26 @@ final class GestureLab: ObservableObject {
 
     /// tells the watch (application context: arrives even when the watch app runs later)
     func pushLamp() {
+        importCloud()
         guard WCSession.isSupported(), WCSession.default.activationState == .activated else { return }
-        try? WCSession.default.updateApplicationContext([LampLink.targetsKey: rawTargets, LampLink.namesKey: Lamp.names])
+        var c: [String: Any] = [LampLink.targetsKey: rawTargets, LampLink.namesKey: Lamp.names]
+        if let a = SmartThings.auth, let data = try? JSONEncoder().encode(a) { c[SmartThings.key] = data }
+        try? WCSession.default.updateApplicationContext(c)
     }
+
+    /// the SmartThings sign-in the PC put into Documents/smartthings.json (scripts/smartthings_setup.py)
+    @discardableResult
+    func importCloud() -> Bool {
+        let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("smartthings.json")
+        guard let data = try? Data(contentsOf: url), let new = SmartThings.decode(data) else { return false }
+        if let old = SmartThings.auth, old.issued >= new.issued, old.devices == new.devices, old.labels == new.labels { return false }
+        SmartThings.auth = new
+        DispatchQueue.main.async { self.cloudSignedIn = new.issued }
+        return true
+    }
+
+    /// when SmartThings was signed in (for the Lamps page)
+    @Published var cloudSignedIn: Double? = SmartThings.auth?.issued
 
     var lampKindsText: String {
         let list = GestureKind.allCases.filter(lampKinds.contains)
