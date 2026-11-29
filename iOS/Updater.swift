@@ -38,7 +38,8 @@ final class Updater: ObservableObject {
             for r in releases {
                 guard let tag = r["tag_name"] as? String, let build = Self.build(ofTag: tag),
                       let assets = r["assets"] as? [[String: Any]],
-                      let ipa = assets.first(where: { ($0["name"] as? String) == "Sage.ipa" }),
+                      // named after the bundle id: SideStore checks the file name against the app it installs
+                      let ipa = assets.first(where: { ($0["name"] as? String) == "dev.sage.companion.ipa" }),
                       let link = ipa["browser_download_url"] as? String, let url = URL(string: link) else { continue }
                 if best.map({ build > $0.0 }) ?? true { best = (build, url) }
             }
