@@ -46,6 +46,8 @@ struct ProbePoint: Identifiable {
     let id: Int
     let t: Date
     let v: Double
+    /// which unbroken stretch of recording the point belongs to (the line breaks between stretches)
+    var seg = 0
 }
 
 /// The data lab (test build): everything the watch's probe sends, live and recorded.

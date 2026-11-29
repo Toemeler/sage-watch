@@ -110,6 +110,31 @@ final class ProbeFormatTests: XCTestCase {
         XCTAssertEqual(Smoothing.interval(86_400).label, "Avg per 1 d")
     }
 
+    func testGapsAreFoundAndBreakTheLine() {
+        var s = TimeSeries()
+        for i in 0..<10 { s.t.append(Double(i)); s.v.append(1) }          // 0...9 every second
+        for i in 100..<110 { s.t.append(Double(i)); s.v.append(2) }       // then nothing until 100
+        XCTAssertEqual(SeriesWindow.gapThreshold(s), 5)
+        let gaps = SeriesWindow.gaps(s, from: 0, to: 120, threshold: 5)
+        XCTAssertEqual(gaps, [9...100, 109...120])                        // the hole, and after the last sample
+        let pts = s.t.indices.map { ProbePoint(id: $0, t: Date(timeIntervalSince1970: s.t[$0]), v: s.v[$0]) }
+        let seg = SeriesWindow.segmented(pts, gaps: gaps)
+        XCTAssertEqual(seg[9].seg, 0)
+        XCTAssertEqual(seg[10].seg, 1)
+        // a window before the recording: all of it is a gap
+        XCTAssertEqual(SeriesWindow.gaps(s, from: -100, to: -50, threshold: 5), [-100 ... -50])
+    }
+
+    func testGridSteps() {
+        XCTAssertEqual(ChartGrid.timeSteps(span: 3600).0, 900)          // 1 h: every 15 min
+        XCTAssertEqual(ChartGrid.timeSteps(span: 3600).1, 300)          // minor every 5 min
+        XCTAssertEqual(ChartGrid.timeSteps(span: 86_400).0, 21_600)
+        XCTAssertEqual(ChartGrid.valueSteps(span: 47).0, 10)
+        XCTAssertEqual(ChartGrid.valueSteps(span: 47).1, 2)
+        XCTAssertEqual(ChartGrid.ticks(from: 61, to: 200, step: 60, offset: 0), [120, 180])
+        XCTAssertEqual(ChartGrid.values(from: -1, to: 1).major, [-1, -0.5, 0, 0.5, 1])
+    }
+
     func testZipExportSplitsBelowTheLimit() throws {
         let fm = FileManager.default
         let dir = fm.temporaryDirectory.appendingPathComponent("zip-test-\(UUID().uuidString)")

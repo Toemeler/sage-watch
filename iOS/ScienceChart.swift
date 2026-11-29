@@ -165,6 +165,57 @@ enum SeriesWindow {
         return out
     }
 
+    /// how long without a sample counts as "nothing recorded": 5x the usual spacing of the series, at least 5 s
+    static func gapThreshold(_ s: TimeSeries) -> Double {
+        let n = s.t.count
+        guard n > 2 else { return 5 }
+        let step = Swift.max(1, (n - 1) / 4000)
+        var d: [Double] = []
+        d.reserveCapacity((n - 1) / step + 1)
+        var i = 1
+        while i < n {
+            d.append(s.t[i] - s.t[i - 1])
+            i += step
+        }
+        d.sort()
+        return Swift.max(5, d[d.count / 2] * 5)
+    }
+
+    /// the stretches of [a, b] with no sample for longer than `threshold` (including before the first and after the
+    /// last sample), sorted; at most `limit` of them (the longest)
+    static func gaps(_ s: TimeSeries, from a: Double, to b: Double, threshold: Double, limit: Int = 300) -> [ClosedRange<Double>] {
+        guard b > a else { return [] }
+        guard !s.t.isEmpty else { return [a...b] }
+        let start = Swift.max(0, lowerBound(s.t, a) - 1)
+        let end = Swift.min(s.t.count, lowerBound(s.t, b) + 1)
+        guard start < end else { return [a...b] }
+        var out: [ClosedRange<Double>] = []
+        if s.t[start] > a + threshold { out.append(a...Swift.min(s.t[start], b)) }
+        for i in (start + 1)..<end where s.t[i] - s.t[i - 1] > threshold {
+            let lo = Swift.max(s.t[i - 1], a), hi = Swift.min(s.t[i], b)
+            if hi > lo { out.append(lo...hi) }
+        }
+        let lastT = s.t[end - 1]
+        if lastT < b - threshold { out.append(Swift.max(lastT, a)...b) }
+        if out.count > limit {
+            out = Array(out.sorted { ($0.upperBound - $0.lowerBound) > ($1.upperBound - $1.lowerBound) }.prefix(limit))
+                .sorted { $0.lowerBound < $1.lowerBound }
+        }
+        return out
+    }
+
+    /// numbers the unbroken stretches: a point after a gap starts a new line
+    static func segmented(_ points: [ProbePoint], gaps: [ClosedRange<Double>]) -> [ProbePoint] {
+        var out = points
+        var g = 0
+        for i in out.indices {
+            let t = out[i].t.timeIntervalSince1970
+            while g < gaps.count && gaps[g].lowerBound < t { g += 1 }
+            out[i].seg = g
+        }
+        return out
+    }
+
     /// the sample nearest to time `x`
     static func nearest(_ s: TimeSeries, _ x: Double) -> Int? {
         guard !s.t.isEmpty else { return nil }
@@ -230,6 +281,12 @@ struct ScienceChart: View {
             ?? ([], WindowStats())
         let fit = (avgSeries != nil && !showRaw && avgStats.n > 0) ? avgStats : stats
         let y = yWindow ?? SeriesWindow.padded(fit.n > 0 ? fit.min : 0, fit.n > 0 ? fit.max : 1)
+        let threshold = SeriesWindow.gapThreshold(series)
+        let gaps = SeriesWindow.gaps(series, from: x.lowerBound, to: x.upperBound, threshold: threshold)
+        var avgGaps = gaps
+        if case .interval(let w) = smoothing { avgGaps = gaps.filter { $0.upperBound - $0.lowerBound > w } }
+        let raw = showRaw || avgSeries == nil ? SeriesWindow.segmented(points, gaps: gaps) : []
+        let avg = SeriesWindow.segmented(avgPoints, gaps: avgGaps)
         return VStack(alignment: .leading, spacing: 8) {
             header(stats, avg: avgSeries, avgStats: avgStats)
             Picker("Range", selection: Binding(get: { preset }, set: { p in
@@ -242,10 +299,10 @@ struct ScienceChart: View {
             }
             .pickerStyle(.segmented)
             smoothingMenu
-            plot(points: showRaw || avgSeries == nil ? points : [], avg: avgPoints, x: x, y: y)
+            plot(points: raw, avg: avg, gaps: gaps, x: x, y: y)
                 .frame(minHeight: 260)
-            statsGrid(stats, x: x)
-            Text("Pinch sideways: time · up-down: values · drag: pan · hold: read values · double-tap: reset")
+            statsGrid(stats, x: x, gaps: gaps)
+            Text("Red: nothing recorded (no sample for over \(Self.duration(threshold))). Pinch sideways: time · up-down: values · drag: pan · hold: read values · double-tap: reset")
                 .font(.caption2).foregroundStyle(.secondary)
         }
     }
@@ -319,19 +376,34 @@ struct ScienceChart: View {
         }
     }
 
-    private func plot(points: [ProbePoint], avg: [ProbePoint], x: ClosedRange<Double>, y: ClosedRange<Double>) -> some View {
+    private func plot(points: [ProbePoint], avg: [ProbePoint], gaps: [ClosedRange<Double>],
+                      x: ClosedRange<Double>, y: ClosedRange<Double>) -> some View {
         let smoothingOn = smoothing != .off
         let rawColor: Color = smoothingOn ? Color.secondary.opacity(0.45) : Color.accentColor
-        var avgDots = false
-        if case .interval = smoothing { avgDots = avg.count < 200 }
+        let avgDots: Bool
+        if case .interval = smoothing { avgDots = avg.count < 200 } else { avgDots = false }
         let xDates = Date(timeIntervalSince1970: x.lowerBound)...Date(timeIntervalSince1970: x.upperBound)
-        let format = Self.axisFormat(span: x.upperBound - x.lowerBound)
+        let span = x.upperBound - x.lowerBound
+        let format = Self.axisFormat(span: span)
+        let (xMajor, xMinor) = ChartGrid.time(from: x.lowerBound, to: x.upperBound)
+        let (yMajor, yMinor) = ChartGrid.values(from: y.lowerBound, to: y.upperBound)
+        let gapMarks = gaps.enumerated().map { (i, g) in GapMark(id: i, from: g.lowerBound, to: g.upperBound, labeled: (g.upperBound - g.lowerBound) > span * 0.12) }
         let cursor: ProbePoint? = cursorT.flatMap { c in
             SeriesWindow.nearest(series, c).map { ProbePoint(id: -1, t: Date(timeIntervalSince1970: series.t[$0]), v: series.v[$0]) }
         }
         return Chart {
+            ForEach(gapMarks) { g in
+                RectangleMark(xStart: .value("Gap start", Date(timeIntervalSince1970: g.from)),
+                              xEnd: .value("Gap end", Date(timeIntervalSince1970: g.to)))
+                    .foregroundStyle(Color.red.opacity(0.16))
+                    .annotation(position: .overlay, alignment: .top) {
+                        if g.labeled {
+                            Text("no data").font(.caption2.weight(.semibold)).foregroundStyle(.red).padding(.top, 3)
+                        }
+                    }
+            }
             ForEach(points) { p in
-                LineMark(x: .value("Time", p.t), y: .value("Value", p.v), series: .value("Line", "raw"))
+                LineMark(x: .value("Time", p.t), y: .value("Value", p.v), series: .value("Line", "raw\(p.seg)"))
                     .lineStyle(StrokeStyle(lineWidth: 1.1))
                     .foregroundStyle(rawColor)
             }
@@ -343,7 +415,7 @@ struct ScienceChart: View {
                 }
             }
             ForEach(avg) { p in
-                LineMark(x: .value("Time", p.t), y: .value("Average", p.v), series: .value("Line", "avg"))
+                LineMark(x: .value("Time", p.t), y: .value("Average", p.v), series: .value("Line", "avg\(p.seg)"))
                     .lineStyle(StrokeStyle(lineWidth: 2))
                     .foregroundStyle(Color.orange)
             }
@@ -369,15 +441,25 @@ struct ScienceChart: View {
         .chartXScale(domain: xDates)
         .chartYScale(domain: y)
         .chartXAxis {
-            AxisMarks(values: .automatic(desiredCount: 4)) { _ in
-                AxisGridLine(stroke: StrokeStyle(lineWidth: 0.4))
+            AxisMarks(values: xMinor.map { Date(timeIntervalSince1970: $0) }) { _ in
+                AxisGridLine(stroke: StrokeStyle(lineWidth: 0.3))
+                    .foregroundStyle(Color.secondary.opacity(0.2))
+            }
+            AxisMarks(values: xMajor.map { Date(timeIntervalSince1970: $0) }) { _ in
+                AxisGridLine(stroke: StrokeStyle(lineWidth: 0.6))
+                    .foregroundStyle(Color.secondary.opacity(0.5))
                 AxisTick()
                 AxisValueLabel(format: format)
             }
         }
         .chartYAxis {
-            AxisMarks(position: .leading, values: .automatic(desiredCount: 6)) { _ in
-                AxisGridLine(stroke: StrokeStyle(lineWidth: 0.4))
+            AxisMarks(position: .leading, values: yMinor) { _ in
+                AxisGridLine(stroke: StrokeStyle(lineWidth: 0.3))
+                    .foregroundStyle(Color.secondary.opacity(0.2))
+            }
+            AxisMarks(position: .leading, values: yMajor) { _ in
+                AxisGridLine(stroke: StrokeStyle(lineWidth: 0.6))
+                    .foregroundStyle(Color.secondary.opacity(0.5))
                 AxisTick()
                 AxisValueLabel()
             }
@@ -392,8 +474,9 @@ struct ScienceChart: View {
         }
     }
 
-    private func statsGrid(_ s: WindowStats, x: ClosedRange<Double>) -> some View {
+    private func statsGrid(_ s: WindowStats, x: ClosedRange<Double>, gaps: [ClosedRange<Double>]) -> some View {
         let span = x.upperBound - x.lowerBound
+        let missing = gaps.reduce(0) { $0 + ($1.upperBound - $1.lowerBound) }
         let rate = s.n > 1 && s.lastT > s.firstT ? Double(s.n - 1) / (s.lastT - s.firstT) : 0
         let delta = (s.last ?? 0) - (s.first ?? 0)
         return Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 3) {
@@ -411,6 +494,11 @@ struct ScienceChart: View {
                 stat("window", Self.duration(span))
                 stat("rate", rate > 0 ? String(format: rate >= 1 ? "%.1f Hz" : "%.3f Hz", rate) : "–")
                 stat("from", Self.timeLabel(x.lowerBound))
+            }
+            GridRow {
+                stat("gaps", "\(gaps.count)")
+                stat("no data", missing > 0 ? Self.duration(missing) : "–")
+                stat("coverage", span > 0 ? String(format: "%.1f %%", Swift.max(0, 100 * (1 - missing / span))) : "–")
             }
         }
         .font(.system(.caption, design: .monospaced))
@@ -537,6 +625,69 @@ struct ChartPreset: Identifiable, Hashable {
         ChartPreset(label: "1m", seconds: 60), ChartPreset(label: "5m", seconds: 300),
         ChartPreset(label: "15m", seconds: 900), ChartPreset(label: "1h", seconds: 3600), .all
     ]
+}
+
+/// A stretch with nothing recorded, as drawn.
+struct GapMark: Identifiable {
+    let id: Int
+    let from: Double
+    let to: Double
+    let labeled: Bool
+}
+
+/// The raster: major lines (labeled) and minor lines between them, at round values and on the local clock.
+enum ChartGrid {
+    static let ladder: [Double] = [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200,
+                                      10_800, 21_600, 43_200, 86_400, 172_800, 604_800]
+
+    /// (major, minor) step in seconds: about 4-5 major lines, 3-7 minor ones in each
+    static func timeSteps(span: Double) -> (Double, Double) {
+        let major = ladder.first { $0 >= span / 5 } ?? (604_800 * (span / 5 / 604_800).rounded(.up))
+        let minor = ladder.last { m in
+            guard m <= major / 3 else { return false }
+            let k = major / m
+            return abs(k - k.rounded()) < 1e-6
+        } ?? major / 5
+        return (major, minor)
+    }
+
+    static func time(from a: Double, to b: Double,
+                     utcOffset: Double = Double(TimeZone.current.secondsFromGMT())) -> (major: [Double], minor: [Double]) {
+        guard b > a else { return ([], []) }
+        let (major, minor) = timeSteps(span: b - a)
+        return (ticks(from: a, to: b, step: major, offset: utcOffset), ticks(from: a, to: b, step: minor, offset: utcOffset))
+    }
+
+    /// (major, minor) step for values: 1, 2 or 5 x 10^k, about 5 major lines
+    static func valueSteps(span: Double) -> (Double, Double) {
+        guard span > 0, span.isFinite else { return (1, 0.2) }
+        let raw = span / 5
+        let p = pow(10, floor(log10(raw)))
+        let m = raw / p
+        let mant: Double = m <= 1 ? 1 : (m <= 2 ? 2 : (m <= 5 ? 5 : 10))
+        let major = mant * p
+        return (major, mant == 2 ? major / 4 : major / 5)
+    }
+
+    static func values(from a: Double, to b: Double) -> (major: [Double], minor: [Double]) {
+        guard b > a else { return ([], []) }
+        let (major, minor) = valueSteps(span: b - a)
+        return (ticks(from: a, to: b, step: major, offset: 0), ticks(from: a, to: b, step: minor, offset: 0))
+    }
+
+    /// multiples of `step` (shifted by `offset`) inside [a, b], at most 400
+    static func ticks(from a: Double, to b: Double, step: Double, offset: Double) -> [Double] {
+        guard step > 0, b > a, (b - a) / step < 400 else { return [] }
+        var out: [Double] = []
+        var k = ((a + offset) / step).rounded(.up)
+        while true {
+            let v = k * step - offset
+            if v > b + step * 1e-9 { break }
+            out.append(abs(v) < step * 1e-9 ? 0 : v)
+            k += 1
+        }
+        return out
+    }
 }
 
 /// How a chart smooths: not at all, a centered moving average, or the mean per interval (all widths in seconds).
