@@ -9,6 +9,7 @@ struct SensorGrid: View {
     @ObservedObject private var probe = DataProbe.shared
     @ObservedObject private var lamp = LampSwitch.shared
     @ObservedObject private var wake = WakeAlarm.shared
+    @ObservedObject private var place = PlaceWatch.shared
 
     /// one source on the grid. `window`: how recent its last data must be (s); nil = any data since the probe started
     struct Dot: Identifiable {
@@ -74,12 +75,22 @@ struct SensorGrid: View {
         let level: Float = device.batteryLevel
         let percent: String = level >= 0 ? "\(Int((level * 100).rounded())) %" : "– %"
         let charging: Bool = device.batteryState == .charging || device.batteryState == .full
-        return HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Text(now.formatted(date: .omitted, time: .shortened))
-                .font(.system(size: 60, weight: .semibold, design: .rounded))
-                .monospacedDigit()
-                .lineLimit(1)
-                .minimumScaleFactor(0.3)
+        return HStack(alignment: .top, spacing: 6) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(now.formatted(date: .omitted, time: .shortened))
+                    .font(.system(size: 60, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.3)
+                // where you are (learned by the watch): "🏠 Home · 2 h 10", "🚶 → Work 1.2 km"
+                if !place.status.isEmpty {
+                    Text(place.status)
+                        .font(.system(size: 12, weight: .medium, design: .rounded))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                        .foregroundStyle(.secondary)
+                }
+            }
             Spacer(minLength: 2)
             VStack(alignment: .trailing, spacing: 0) {
                 Text(charging ? "⚡︎\(percent)" : percent)

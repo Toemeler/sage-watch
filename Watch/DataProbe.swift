@@ -628,6 +628,7 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
             let line = parts.joined(separator: ",")
             let lat = l.coordinate.latitude, lon = l.coordinate.longitude
             let acc = l.horizontalAccuracy, alt = l.altitude, speed = l.speed
+            PlaceWatch.shared.fix(t: t, lat: lat, lon: lon, accuracy: acc, speed: speed)
             queue.async {
                 self.write(ProbeFormat.location, line, at: t)
                 self.latest["gps.latitude"] = lat

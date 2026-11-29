@@ -127,7 +127,9 @@ final class Outbox: NSObject, ObservableObject, WCSessionDelegate {
         let names = c[LampLink.namesKey] as? [String: String]
         let cloud = c[SmartThings.key] as? Data
         let wake = c[WakePlan.key] as? Data
+        let placeNames = c[PlaceBook.namesKey] as? [String: String]
         DispatchQueue.main.async {
+            if let placeNames { PlaceWatch.shared.setNames(placeNames) }
             if let wake { WakeAlarm.shared.setPlan(wake) }
             if let cloud { LampSwitch.shared.setCloud(cloud) }
             if let names { LampSwitch.shared.setNames(names) }

@@ -134,6 +134,7 @@ final class Receiver: NSObject, ObservableObject, WCSessionDelegate {
         if let lamp = message[LampLink.eventKey] as? [String: Any] {
             DispatchQueue.main.async { GestureLab.shared.lampSwitched(lamp) }
         }
+        if let places = message[PlaceBook.key] as? Data { PlacesStore.shared.receive(places) }
         guard let snap = message[ProbeLink.snapshotKey] as? [String: Any] else { return }
         let wave = message[ProbeLink.waveKey] as? Data
         DispatchQueue.main.async { ProbeStore.shared.receive(snap, wave: wave) }

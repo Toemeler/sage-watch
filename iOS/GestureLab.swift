@@ -90,6 +90,7 @@ final class GestureLab: ObservableObject {
         var c: [String: Any] = [LampLink.targetsKey: rawTargets, LampLink.namesKey: Lamp.names]
         if let a = SmartThings.auth, let data = try? JSONEncoder().encode(a) { c[SmartThings.key] = data }
         c[WakePlan.key] = WakePlan.saved.data
+        c[PlaceBook.namesKey] = UserDefaults.standard.dictionary(forKey: PlaceBook.namesKey) as? [String: String] ?? [:]
         try? WCSession.default.updateApplicationContext(c)
     }
 

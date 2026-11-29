@@ -96,6 +96,11 @@ struct ProbeView: View {
                 Label("Wake up", systemImage: "alarm")
             }
             NavigationLink {
+                PlacesView()
+            } label: {
+                Label("Places", systemImage: "mappin.and.ellipse")
+            }
+            NavigationLink {
                 GestureLabView()
             } label: {
                 Label("Gesture lab", systemImage: "hand.wave")
