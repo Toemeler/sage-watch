@@ -47,6 +47,9 @@ struct SensorGrid: View {
                 if wake.ringing {
                     StopButton(now: tl.date)
                         .frame(width: geo.size.width, height: h)
+                } else if MorningTodo.isActive(tl.date) {
+                    MorningTodoView(now: tl.date)
+                        .frame(width: geo.size.width, height: h)
                 } else {
                     VStack(spacing: h * 0.035) {
                         header(tl.date)
