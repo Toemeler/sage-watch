@@ -33,6 +33,10 @@ final class MorningTodoTests: XCTestCase {
         XCTAssertEqual(MorningTodo.items.last, "Zimmer 220")
     }
 
+    func testRoomNumber() {
+        XCTAssertEqual(MorningTodo.room("Zimmer 214"), "214")
+    }
+
     func testDayKey() {
         XCTAssertEqual(MorningTodo.dayKey(date(2026, 11, 30, 8, 0), calendar: cal), "morningTodo.2026-11-30")
     }

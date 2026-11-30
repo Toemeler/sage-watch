@@ -9,6 +9,20 @@ enum MorningTodo {
     /// the rooms of the Wohngruppe, in order (numbers only, no names on the watch)
     static let items: [String] = (201...220).map { "Zimmer \($0)" }
 
+    /// the residents' last names per room ("201": "Name"). Entered on the iPhone (Rooms page), sent to the watch,
+    /// kept only on the devices: never in this (public) source code.
+    static let namesKey = "morningTodo.names"
+
+    static var names: [String: String] {
+        get { UserDefaults.standard.dictionary(forKey: namesKey) as? [String: String] ?? [:] }
+        set { UserDefaults.standard.set(newValue, forKey: namesKey) }
+    }
+
+    /// the room number of an item ("Zimmer 201" -> "201")
+    static func room(_ item: String) -> String {
+        item.split(separator: " ").last.map(String.init) ?? item
+    }
+
     /// true on Monday-Friday between 07:40 and 10:30
     static func isActive(_ date: Date, calendar: Calendar = .current) -> Bool {
         let weekday = calendar.component(.weekday, from: date)   // 1 = Sunday, 7 = Saturday
