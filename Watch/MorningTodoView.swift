@@ -13,18 +13,21 @@ struct MorningTodoView: View {
     var body: some View {
         let key = MorningTodo.dayKey(now)
         let names = MorningTodo.names
+        VStack(spacing: 4) {
+        // the clock stays at the top while the rooms scroll below it
+        HStack {
+            Text(now.formatted(date: .omitted, time: .shortened))
+                .font(.system(size: 30, weight: .semibold, design: .rounded))
+                .monospacedDigit()
+            Spacer()
+            Text("\(done.count)/\(MorningTodo.items.count)")
+                .font(.system(size: 18, weight: .medium, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(done.count == MorningTodo.items.count ? Color.green : Color.secondary)
+        }
+        .padding(.horizontal, 4)
         ScrollView {
             VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text(now.formatted(date: .omitted, time: .shortened))
-                        .font(.system(size: 30, weight: .semibold, design: .rounded))
-                        .monospacedDigit()
-                    Spacer()
-                    Text("\(done.count)/\(MorningTodo.items.count)")
-                        .font(.system(size: 18, weight: .medium, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(done.count == MorningTodo.items.count ? Color.green : Color.secondary)
-                }
                 ForEach(MorningTodo.items.indices, id: \.self) { i in
                     Button {
                         if done.contains(i) { done.remove(i) } else { done.insert(i) }
@@ -61,6 +64,7 @@ struct MorningTodoView: View {
                 }
             }
             .padding(.horizontal, 4)
+        }
         }
         .onAppear { load(key) }
         .onChange(of: key) { _, k in load(k) }
