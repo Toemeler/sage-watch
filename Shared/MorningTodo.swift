@@ -9,12 +9,19 @@ enum MorningTodo {
     /// the rooms of the Wohngruppe, in order (numbers only, no names on the watch)
     static let items: [String] = (201...220).map { "Zimmer \($0)" }
 
-    /// the residents' last names per room ("201": "Name"). Entered on the iPhone (Rooms page), sent to the watch,
-    /// kept only on the devices: never in this (public) source code.
+    /// the first 3 letters of each resident's last name per room (only these short forms are in the public code).
+    /// A name entered on the iPhone (Rooms page) replaces the one here.
+    static let defaultNames: [String: String] = [
+        "201": "Bre", "202": "Zeh", "203": "Gug", "204": "Osw", "205": "Fre",
+        "206": "Jen", "207": "Brö", "208": "Hod", "209": "Mes", "210": "Sch",
+        "211": "Hir", "212": "Mar", "213": "Por", "214": "Mes", "215": "Stö",
+        "216": "Zbi", "217": "Gas", "218": "Leu", "219": "Spa", "220": "Roh"
+    ]
+
     static let namesKey = "morningTodo.names"
 
     static var names: [String: String] {
-        get { UserDefaults.standard.dictionary(forKey: namesKey) as? [String: String] ?? [:] }
+        get { defaultNames.merging(UserDefaults.standard.dictionary(forKey: namesKey) as? [String: String] ?? [:]) { _, own in own } }
         set { UserDefaults.standard.set(newValue, forKey: namesKey) }
     }
 

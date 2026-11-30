@@ -33,6 +33,12 @@ final class MorningTodoTests: XCTestCase {
         XCTAssertEqual(MorningTodo.items.last, "Zimmer 220")
     }
 
+    func testEveryRoomHasAName() {
+        for item in MorningTodo.items {
+            XCTAssertNotNil(MorningTodo.defaultNames[MorningTodo.room(item)], item)
+        }
+    }
+
     func testRoomNumber() {
         XCTAssertEqual(MorningTodo.room("Zimmer 214"), "214")
     }
