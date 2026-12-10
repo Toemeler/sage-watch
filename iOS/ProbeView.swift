@@ -127,7 +127,7 @@ struct ProbeView: View {
         } header: {
             Text("Watch probe")
         } footer: {
-            Text("The probe records every sensor and Health type the watch has. Live values arrive once a second while the watch is near and are logged on this iPhone; the files arrive every 2 minutes and are listed below (also in Files › On My iPhone › Sage).")
+            Text("The probe records every sensor and Health type the watch has. Live values arrive once a second while this app is open and are logged on this iPhone; the files arrive every 10 minutes and are listed below (also in Files › On My iPhone › Sage).")
         }
     }
 
@@ -219,7 +219,7 @@ struct ProbeView: View {
         let probes: [Segment] = receiver.segments.filter { $0.id.hasPrefix(ProbeFormat.segmentPrefix) }
         return Section {
             if probes.isEmpty {
-                Text("No probe files yet. They arrive every 2 minutes while the probe runs, or tap Send files.")
+                Text("No probe files yet. They arrive every 10 minutes while the probe runs, or tap Send files.")
                     .font(.footnote).foregroundStyle(Theme.muted)
             }
             ForEach(probes) { seg in

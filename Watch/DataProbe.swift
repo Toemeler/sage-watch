@@ -5,11 +5,16 @@ import HealthKit
 import WatchConnectivity
 import WatchKit
 
-/// Data lab (test build): records everything the watch can measure, as fast as it can, and sends it to the iPhone.
+/// Data lab (test build): records what the watch can measure and sends it to the iPhone.
 ///
-/// - files (ProbeFormat streams, 2-minute chunks through `Outbox`): device motion 50 Hz, barometer, absolute altitude, pedometer, motion activity, GPS, compass,
-///   every Health sample the watch holds (24 h back, then live), heartbeat intervals, and the watch's own status;
-/// - a snapshot of the newest values once a second over `sendMessage` while the iPhone is reachable.
+/// - files (ProbeFormat streams, 10-minute chunks through `Outbox`): device motion 50 Hz, barometer, pedometer,
+///   motion activity, a GPS fix every 1-3 minutes, every Health sample the watch holds (24 h back, then live),
+///   heartbeat intervals, and the watch's own status;
+/// - a snapshot of the newest values once a second over `sendMessage`, only while the iPhone app is open and asks
+///   for it (`ProbeLink.live`).
+///
+/// Asleep (`setAsleep`, from WakeAlarm: falling asleep until the alarm) it saves power: the accelerometer alone at
+/// 50 Hz instead of device motion (no gyroscope), no GPS, no barometer.
 ///
 /// A Mind & Body workout session keeps the app running in the background; the workout is discarded when the probe stops, so nothing is saved to Health.
 /// Switched on the watch or from the iPhone.
@@ -30,6 +35,8 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
     /// the newest gesture (gesture lab), and how many so far
     @Published private(set) var lastGesture: GestureHit?
     @Published private(set) var gestureCount = 0
+    /// night mode: you are asleep (WakeAlarm), so only the accelerometer, the heart rate and Health record
+    @Published private(set) var asleep = false
 
     static var root: URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("Probe", isDirectory: true)
@@ -55,6 +62,9 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
     private var healthQueries: [HKQuery] = []        // main thread
     private var statusTimer: Timer?                  // main thread
     private var snapshotTimer: DispatchSourceTimer?
+    private var locationTimer: Timer?                // main thread
+    private var lastFixRequest = Date.distantPast    // main thread
+    private var moving = false                       // main thread: walking, running, cycling or driving
 
     // owned by queue
     private var segment: String?
@@ -66,6 +76,9 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
     private var wave: [Float] = []
     private var bootOffset: TimeInterval = 0
     private var motionSamples = 0
+    private var snapshotTicks = 0
+    /// snapshots go to the iPhone until then (unix s): its app is open and pinged (`ProbeLink.live`)
+    private var liveUntil: Double = 0
     private var units: [HKQuantityType: HKUnit] = [:]
     private var seenSeries = Set<UUID>()
     private var seen: [String: Double] = [:]
@@ -178,13 +191,13 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
         guard running else { return }
         endSession()
         motion.stopDeviceMotionUpdates()
+        motion.stopAccelerometerUpdates()
+        asleep = false
         altimeter.stopRelativeAltitudeUpdates()
-        altimeter.stopAbsoluteAltitudeUpdates()
         pedometer.stopUpdates()
         pedometer.stopEventUpdates()
         activityManager.stopActivityUpdates()
-        location?.stopUpdatingLocation()
-        location?.stopUpdatingHeading()
+        stopLocation()
         location = nil
         for q in healthQueries { store.stop(q) }
         healthQueries = []
@@ -216,6 +229,9 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
         case ProbeLink.start: start()
         case ProbeLink.stop: break         // always on, like a workout app
         case ProbeLink.ship: shipOpenChunks()
+        case ProbeLink.live:
+            let until = Date().timeIntervalSince1970 + ProbeLink.liveFor
+            queue.async { self.liveUntil = until }
         default:
             if command.hasPrefix(ProbeLink.missedPrefix) {
                 let kind = String(command.dropFirst(ProbeLink.missedPrefix.count))
@@ -350,6 +366,55 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
     private static func f(_ v: Double) -> String { String(format: "%.5f", v) }
     private static func opt(_ v: Double?, _ format: String = "%.3f") -> String { v.map { String(format: format, $0) } ?? "" }
 
+    // MARK: night mode (main thread)
+
+    /// Asleep (WakeAlarm: from the moment you fell asleep until the alarm, by night and after a nap): the
+    /// accelerometer alone instead of device motion (the gyroscope is the motion sensor that costs the most), no GPS,
+    /// no barometer. The heart rate, Health and the alarm carry on. The lamp gestures need device motion, so they
+    /// are off meanwhile; the lamp button and the complication still work.
+    func setAsleep(_ on: Bool) {
+        guard running, on != asleep else { return }
+        asleep = on
+        event("power", on ? "asleep: accelerometer only, no GPS or barometer" : "awake: all sensors")
+        if on {
+            motion.stopDeviceMotionUpdates()
+            altimeter.stopRelativeAltitudeUpdates()
+            stopLocation()
+            startAccelerometer()
+        } else {
+            motion.stopAccelerometerUpdates()
+            startMotion()
+            startAltimeter()
+            startLocation()
+        }
+    }
+
+    private func startAccelerometer() {
+        guard motion.isAccelerometerAvailable else {
+            note("Accelerometer: not available")
+            return
+        }
+        motion.accelerometerUpdateInterval = 1.0 / 50
+        motion.startAccelerometerUpdates(to: opQueue) { [weak self] data, error in
+            guard let self else { return }
+            if let error { self.note("Accelerometer: \(error.localizedDescription)"); return }
+            guard let d = data else { return }
+            self.handleAccel(d)
+        }
+    }
+
+    /// runs on queue: total acceleration (g), as the system's own accelerometer log records it
+    private func handleAccel(_ d: CMAccelerometerData) {
+        let t = unixTime(d.timestamp)
+        let a = d.acceleration
+        WakeAlarm.shared.motion(t: t, x: a.x, y: a.y, z: a.z)
+        write(ProbeFormat.accel, "\(RecordingFormat.unix(t)),\(Self.f(a.x)),\(Self.f(a.y)),\(Self.f(a.z))", at: t)
+        let magnitude = (a.x * a.x + a.y * a.y + a.z * a.z).squareRoot()
+        wave.append(Float(magnitude))
+        if wave.count > 200 { wave.removeFirst(wave.count - 200) }
+        latest["motion.|a| g"] = magnitude
+    }
+
     // MARK: motion
 
     private func startMotion() {
@@ -358,18 +423,8 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
             return
         }
         motion.deviceMotionUpdateInterval = 1.0 / 100      // 100 Hz for the gestures; the file keeps every 2nd (50 Hz)
-        let frames = CMMotionManager.availableAttitudeReferenceFrames()
-        let frame: CMAttitudeReferenceFrame
-        if frames.contains(.xMagneticNorthZVertical) {
-            frame = .xMagneticNorthZVertical
-        } else if frames.contains(.xArbitraryCorrectedZVertical) {
-            frame = .xArbitraryCorrectedZVertical
-            note("Compass heading: not available (no magnetic reference frame)")
-        } else {
-            frame = .xArbitraryZVertical
-            note("Compass heading: not available (no magnetic reference frame)")
-        }
-        motion.startDeviceMotionUpdates(using: frame, to: opQueue) { [weak self] data, error in
+        // no magnetometer: nothing uses the compass heading, and the magnetic frame keeps one more sensor running
+        motion.startDeviceMotionUpdates(using: .xArbitraryZVertical, to: opQueue) { [weak self] data, error in
             guard let self else { return }
             if let error { self.note("Device motion: \(error.localizedDescription)"); return }
             guard let d = data else { return }
@@ -466,11 +521,13 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
         event("gesture", "\(hit.kind.rawValue) score \(String(format: "%.2f", hit.score))")
         writeSnippet("hit:\(hit.kind.rawValue)", seconds: 4)
         let codes = recentGestures
+        let live = Date().timeIntervalSince1970 < liveUntil
         DispatchQueue.main.async {
             self.lastGesture = hit
             self.gestureCount += 1
             if LampSwitch.shared.kinds.contains(hit.kind) { LampSwitch.shared.toggle(from: hit.kind) }   // silent
-            guard WCSession.isSupported() else { return }
+            // the gesture lab on the iPhone: only while its app is open
+            guard live, WCSession.isSupported() else { return }
             let s = WCSession.default
             guard s.activationState == .activated, s.isReachable else { return }
             s.sendMessage([ProbeLink.gesturesKey: codes], replyHandler: nil, errorHandler: nil)
@@ -494,20 +551,7 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
         } else {
             note("Barometer: not available")
         }
-        if CMAltimeter.isAbsoluteAltitudeAvailable() {
-            altimeter.startAbsoluteAltitudeUpdates(to: opQueue) { [weak self] data, error in
-                guard let self else { return }
-                if let error { self.note("Absolute altitude: \(error.localizedDescription)"); return }
-                guard let d = data else { return }
-                let t = Date().timeIntervalSince1970
-                let line = "\(RecordingFormat.unix(t)),\(String(format: "%.2f", d.altitude)),\(String(format: "%.2f", d.accuracy)),\(String(format: "%.2f", d.precision))"
-                self.write(ProbeFormat.altitude, line, at: t)
-                self.latest["air.altitude m"] = d.altitude
-                self.latest["air.altitude accuracy m"] = d.accuracy
-            }
-        } else {
-            note("Absolute altitude: not available")
-        }
+        // no absolute altitude: it keeps the GPS running
     }
 
     private func startPedometer(since: Date) {
@@ -576,6 +620,12 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
             self.gestures.walking = a.walking || a.running
             self.latest["activity.now"] = Self.activityName(a)
             self.latest["activity.confidence"] = Double(a.confidence.rawValue)
+            let moves = a.walking || a.running || a.cycling || a.automotive
+            DispatchQueue.main.async {
+                guard moves != self.moving else { return }
+                self.moving = moves
+                if moves { self.requestFixIfDue() }         // set off: the next fix comes sooner
+            }
         }
     }
 
@@ -591,10 +641,15 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
 
     // MARK: location (main thread)
 
+    /// one fix this often (s): while you walk, ride or drive, and while you stay. Enough for the places (10 minutes
+    /// within 150 m). Continuous best-accuracy updates kept the GPS on all day, or the iPhone's, which the watch
+    /// borrows while it is near.
+    static let locationEvery = (moving: 60.0, still: 180.0)
+
     private func startLocation() {
-        let m = CLLocationManager()
+        let m = location ?? CLLocationManager()
         m.delegate = self
-        m.desiredAccuracy = kCLLocationAccuracyBest
+        m.desiredAccuracy = kCLLocationAccuracyNearestTenMeters
         m.distanceFilter = kCLDistanceFilterNone
         m.activityType = .other
         if let modes = Bundle.main.object(forInfoDictionaryKey: "UIBackgroundModes") as? [String], modes.contains("location") {
@@ -602,12 +657,24 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
         }
         location = m
         if m.authorizationStatus == .notDetermined { m.requestWhenInUseAuthorization() }
-        m.startUpdatingLocation()
-        if CLLocationManager.headingAvailable() {
-            m.startUpdatingHeading()
-        } else {
-            note("Compass (Core Location): not available")
-        }
+        lastFixRequest = .distantPast
+        locationTimer?.invalidate()
+        locationTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in self?.requestFixIfDue() }
+        requestFixIfDue()
+    }
+
+    private func requestFixIfDue() {
+        guard running, !asleep, let m = location else { return }
+        let every = moving ? Self.locationEvery.moving : Self.locationEvery.still
+        guard Date().timeIntervalSince(lastFixRequest) >= every - 1 else { return }
+        lastFixRequest = Date()
+        m.requestLocation()
+    }
+
+    private func stopLocation() {
+        locationTimer?.invalidate()
+        locationTimer = nil
+        location?.stopUpdatingLocation()
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
@@ -655,7 +722,10 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         let s = manager.authorizationStatus
         if s == .denied || s == .restricted { note("Location: not allowed for Sage") }
-        if running && (s == .authorizedWhenInUse || s == .authorizedAlways) { manager.startUpdatingLocation() }
+        if running && (s == .authorizedWhenInUse || s == .authorizedAlways) {
+            lastFixRequest = .distantPast
+            requestFixIfDue()
+        }
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
@@ -956,15 +1026,17 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
         snapshotTimer = timer
     }
 
-    /// main thread: the watch itself, every 5 s
+    /// main thread, every 5 s: the workout session's watchdog; every 30 s: the watch itself
     private var statusTicks = 0
     private func logStatus() {
         statusTicks += 1
         keepSessionAlive()
         // how far the recording surely reaches: a later start fills everything after this from the system's logs
-        if let m = lastSeen[ProbeFormat.motion] { UserDefaults.standard.set(m, forKey: Saved.covered) }
+        let motionSeen = max(lastSeen[ProbeFormat.motion] ?? 0, lastSeen[ProbeFormat.accel] ?? 0)
+        if motionSeen > 0 { UserDefaults.standard.set(motionSeen, forKey: Saved.covered) }
         if statusTicks % 720 == 0 { startSensorRecorder() }       // hourly: the system log never runs out
         if statusTicks % 12 == 0 { queryPedometerToday() }
+        guard statusTicks % 6 == 1 else { return }
         let device = WKInterfaceDevice.current()
         device.isBatteryMonitoringEnabled = true
         let battery = Double(device.batteryLevel)
@@ -1034,10 +1106,12 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
 
     /// runs on queue, once a second
     private func sendSnapshot() {
-        // every buffered line reaches the file each second: a crash loses at most this second
-        for f in files.values { f.flush() }
-        var snap: [String: Any] = latest
+        // buffered lines reach the file every 5 s: a crash loses at most those (events are written at once)
+        snapshotTicks += 1
+        if snapshotTicks % 5 == 0 { for f in files.values { f.flush() } }
         let now = Date().timeIntervalSince1970
+        let live = now < liveUntil
+        var snap: [String: Any] = live ? latest : [:]
         snap["t"] = now
         snap["probe.lines total"] = Double(lineCount)
         for (stream, n) in counts { snap["lines.\(ProbeFormat.title(of: stream))"] = Double(n) }
@@ -1050,7 +1124,8 @@ final class DataProbe: NSObject, ObservableObject, CLLocationManagerDelegate, HK
             self.totalLines = total
             self.streamLines = perStream
             self.lastSeen = seenNow
-            guard WCSession.isSupported() else { return }
+            // only while the iPhone app is open: each message wakes both radios and the iPhone app
+            guard live, WCSession.isSupported() else { return }
             let s = WCSession.default
             guard s.activationState == .activated, s.isReachable else { return }
             s.sendMessage([ProbeLink.snapshotKey: snap, ProbeLink.waveKey: waveData, ProbeLink.gesturesKey: gestureCodes],

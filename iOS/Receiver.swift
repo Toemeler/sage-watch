@@ -70,6 +70,30 @@ final class Receiver: NSObject, ObservableObject, WCSessionDelegate {
         segments = list.sorted { $0.id > $1.id }
     }
 
+    /// a file arrived (main thread). The list rescans every file of every run, which costs more the more runs there
+    /// are: at most every 5 s while the app is open, and not at all in the background (then on opening).
+    private var reloadPending = false
+    private var stale = false
+
+    private func reloadSoon() {
+        let active = MainActor.assumeIsolated { UIApplication.shared.applicationState == .active }
+        guard active else { stale = true; return }
+        guard !reloadPending else { return }
+        reloadPending = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
+            self.reloadPending = false
+            self.stale = false
+            self.reload()
+        }
+    }
+
+    /// the app came to the front (main thread)
+    func reloadIfStale() {
+        guard stale else { return }
+        stale = false
+        reload()
+    }
+
     func delete(_ segment: Segment) {
         try? FileManager.default.removeItem(at: Self.root.appendingPathComponent(segment.id, isDirectory: true))
         reload()
@@ -122,11 +146,11 @@ final class Receiver: NSObject, ObservableObject, WCSessionDelegate {
         DispatchQueue.main.async {
             self.lastReceived = Date()
             self.filesReceived += 1
-            self.reload()
+            self.reloadSoon()
         }
     }
 
-    /// the probe's live snapshot, once a second
+    /// the probe's live snapshot, once a second while this app is open (`ProbeStore.pingLive`)
     func session(_ session: WCSession, didReceiveMessage message: [String: Any]) {
         if let codes = message[ProbeLink.gesturesKey] as? [String] {
             DispatchQueue.main.async { GestureLab.shared.receive(codes) }

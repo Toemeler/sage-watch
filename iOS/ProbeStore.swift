@@ -1,5 +1,6 @@
 import Foundation
 import HealthKit
+import UIKit
 import WatchConnectivity
 
 /// One live value from the watch's probe.
@@ -236,6 +237,14 @@ final class ProbeStore: ObservableObject {
     }
 
     // MARK: commands to the watch
+
+    /// asks the watch for live snapshots for the next `ProbeLink.liveFor` seconds; only while this app is in front,
+    /// so in the background neither the watch nor this app wakes every second (main thread)
+    func pingLive() {
+        let active = MainActor.assumeIsolated { UIApplication.shared.applicationState == .active }
+        guard active, WCSession.isSupported(), WCSession.default.activationState == .activated, WCSession.default.isReachable else { return }
+        WCSession.default.sendMessage([ProbeLink.commandKey: ProbeLink.live], replyHandler: nil, errorHandler: nil)
+    }
 
     func send(_ command: String) {
         guard WCSession.isSupported(), WCSession.default.activationState == .activated else {

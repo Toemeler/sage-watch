@@ -16,6 +16,14 @@ final class ProbeFormatTests: XCTestCase {
         }
     }
 
+    func testNightAccelerometerMatchesTheSystemLog() {
+        // the sleep analysis reads both as raw x,y,z (g); asleep the watch writes probe-accel instead of device motion
+        XCTAssertEqual(ProbeFormat.header(of: ProbeFormat.accel), ProbeFormat.gapAccelHeader)
+        XCTAssertTrue(ProbeFormat.all.contains(ProbeFormat.accel))
+        // the snapshot pings must arrive before the watch stops sending
+        XCTAssertGreaterThan(ProbeLink.liveFor, 2 * ProbeLink.livePing)
+    }
+
     func testShortType() {
         XCTAssertEqual(ProbeFormat.shortType("HKQuantityTypeIdentifierHeartRate"), "HeartRate")
         XCTAssertEqual(ProbeFormat.shortType("HKCategoryTypeIdentifierSleepAnalysis"), "SleepAnalysis")

@@ -85,6 +85,7 @@ final class WakeAlarm: ObservableObject {
     /// start: learns the cycle length from Apple's last nights, starts the light timer (main thread)
     func start() {
         learnCycle()
+        q.async { self.asleepSent = nil }      // a (re)started probe is awake until told otherwise
         guard lightTimer == nil else { return }
         lightTimer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in self?.tick() }
         tick()
@@ -125,6 +126,7 @@ final class WakeAlarm: ObservableObject {
 
     private func second(_ s: MotionSecond) {
         let now = Date(timeIntervalSince1970: s.t)
+        defer { updateAsleep(now) }
         let p = WakePlan.saved
         guard p.enabled else { return }
         prepareNight(now, p)
@@ -231,6 +233,26 @@ final class WakeAlarm: ObservableObject {
     }
 
     private var ringingOnQ = false
+
+    // MARK: night mode (on q)
+
+    private var asleepSent: Bool?
+
+    /// Tells the probe whether you sleep now, so it saves power (`DataProbe.setAsleep`): from the moment you fell
+    /// asleep until the alarm (or the latest wake), and during a nap until its alarm.
+    private func updateAsleep(_ now: Date) {
+        var on = false
+        if WakePlan.saved.enabled {
+            if nap != nil {
+                on = true
+            } else if onset != nil, !rang, let n = night, now < n.latest {
+                on = true
+            }
+        }
+        guard on != asleepSent else { return }
+        asleepSent = on
+        DispatchQueue.main.async { DataProbe.shared.setAsleep(on) }
+    }
 
     // MARK: status (on q)
 

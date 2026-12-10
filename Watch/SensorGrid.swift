@@ -22,9 +22,8 @@ struct SensorGrid: View {
         Dot(id: "Motion", key: ProbeFormat.motion, window: 5),
         Dot(id: "Heart", key: "heart", window: 120),
         Dot(id: "Baro", key: ProbeFormat.pressure, window: 120),
-        Dot(id: "Alt", key: ProbeFormat.altitude, window: 120),
-        Dot(id: "GPS", key: ProbeFormat.location, window: 300),
-        Dot(id: "Comp", key: ProbeFormat.compass, window: 120),
+        // a fix every 1-3 minutes (DataProbe.locationEvery)
+        Dot(id: "GPS", key: ProbeFormat.location, window: 420),
         Dot(id: "Steps", key: ProbeFormat.steps, window: nil),
         Dot(id: "Activ", key: ProbeFormat.activity, window: nil),
         Dot(id: "Health", key: ProbeFormat.health, window: nil),
@@ -32,7 +31,7 @@ struct SensorGrid: View {
         Dot(id: "Beats", key: ProbeFormat.beats, window: nil),
         Dot(id: "Breath", key: "hk.RespiratoryRate", window: nil),
         Dot(id: "Sleep", key: "hk.SleepAnalysis", window: nil),
-        Dot(id: "Status", key: ProbeFormat.device, window: 30),
+        Dot(id: "Status", key: ProbeFormat.device, window: 75),
         Dot(id: "Backup", key: "recorder", window: nil),
         Dot(id: "Workout", key: "session", window: nil),
         Dot(id: "iPhone", key: "iphone", window: nil)
@@ -157,6 +156,15 @@ struct SensorGrid: View {
             return CMSensorRecorder.isAccelerometerRecordingAvailable() && CMSensorRecorder.authorizationStatus() == .authorized
         case "iphone":
             return WCSession.isSupported() && WCSession.default.activationState == .activated && WCSession.default.isReachable
+        case ProbeFormat.motion:
+            // asleep, the accelerometer alone stands in for device motion
+            let last = max(probe.lastSeen[ProbeFormat.motion] ?? 0, probe.lastSeen[ProbeFormat.accel] ?? 0)
+            return now.timeIntervalSince1970 - last <= (dot.window ?? 5)
+        case ProbeFormat.pressure, ProbeFormat.location:
+            // paused on purpose while you sleep
+            if probe.asleep { return true }
+            guard let last = probe.lastSeen[dot.key], let window = dot.window else { return false }
+            return now.timeIntervalSince1970 - last <= window
         case ProbeFormat.steps:
             // the pedometer only reports while you walk: allowed and available is enough
             if probe.lastSeen[dot.key] != nil { return true }
