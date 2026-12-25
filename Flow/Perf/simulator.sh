@@ -1,5 +1,6 @@
 #!/bin/bash
 # What the running app costs on the 40 mm watch simulator, seen from the outside: simulator.sh <watch id> <state>
+# If the branch with the proposal for the shared files is there, it is measured as a third version.
 # state: awake, always-on, editing or graphics-chip (this version with the processor and with the try-out). The old and the new version are measured one after the other on the same machine;
 # the states run as separate jobs at the same time. Processor time of a Mac, not of a watch.
 set -o pipefail
@@ -21,6 +22,13 @@ build() { # folder: both versions are built at the same time
   (cd "$1" && xcodegen generate --quiet && xcodebuild build-for-testing -project SageFlow.xcodeproj -scheme SageFlowWatch \
     -destination "id=$W" -derivedDataPath build-perf $FLAGS "${MORE[@]}" | xcbeautify --quiet)
 }
+PROPOSAL=origin/claude/flow-perf-5076d2-shared-files
+NEXT="$HERE/../../flow-next"
+if [ "$STATE" != graphics-chip ] && git worktree add -f "$NEXT" "$PROPOSAL" >/dev/null 2>&1; then
+  build "$NEXT/Flow" > "$OUT/build-proposal.log" 2>&1 & C=$!
+else
+  C=""
+fi
 if [ "$STATE" = graphics-chip ]; then
   OLD="$HERE/.."   # the same app, drawn by the processor
   true & A=$!
@@ -30,6 +38,7 @@ fi
 build "$HERE" > "$OUT/build-now.log" 2>&1 & B=$!
 wait $A || { cat "$OUT/build-before.log"; exit 1; }
 wait $B || { cat "$OUT/build-now.log"; exit 1; }
+[ -n "$C" ] && { wait $C || { cat "$OUT/build-proposal.log"; C=""; }; }
 
 measure() { # label, process, seconds
   local extra="" q=$(ps -axo pid=,comm= | awk '$2 ~ "SimRenderServer$" {print $1; exit}')
@@ -62,4 +71,5 @@ run() { # label, folder
 printf "| $STATE | processor ms per s | app code | system | wake-ups per s | from deep idle | memory MB |\n|---|---|---|---|---|---|---|\n" > "$OUT/states.md"
 run before "$OLD/Flow"
 run now "$HERE"
+[ -n "$C" ] && run proposal "$NEXT/Flow"
 cat "$OUT/states.md"
