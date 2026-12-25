@@ -66,6 +66,35 @@ final class FlowWatchUITests: XCTestCase {
 
     }
 
+    /// how far the crown has to turn from one colour to the next
+    func testCrownTravel() {
+        app.launchArguments = ["-flow.noWorkout", "YES"]
+        app.launch()
+        sleep(2)
+        app.press(forDuration: 1.2)
+        let edit = app.buttons["Bearbeiten"]
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
+        edit.tap()
+        XCTAssertTrue(text("SCHRIFTART"))
+        app.swipeLeft()
+        sleep(1)
+        app.swipeLeft()
+        sleep(1)
+        var seen: [String] = []
+        for step in [0.05, 0.1, 0.2, 0.3, 0.5, 1.0] {
+            XCUIDevice.shared.rotateDigitalCrown(delta: step)
+            sleep(1)
+            seen.append("\(step): " + app.staticTexts.allElementsBoundByIndex.map(\.label).joined(separator: "|"))
+        }
+        let note = XCTAttachment(string: seen.joined(separator: "\n"))
+        note.name = "crown"
+        note.lifetime = .keepAlways
+        add(note)
+        print("FLOW crown " + seen.joined(separator: " ; "))
+        shot("12-far-down")
+        XCTAssertFalse(app.staticTexts["DIAMANTSCHWARZ"].exists)
+    }
+
     /// what was chosen is still there after a restart
     func testRemembersTheLook() {
         app.launchArguments = ["-flow.noWorkout", "YES", "-flow.color", "hero03", "-flow.style", "1"]

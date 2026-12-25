@@ -56,8 +56,32 @@ enum FlowCurve {
         return 1 - exp(-z * w0 * t) * (cos(wd * t) + b * sin(wd * t))
     }
 
+    /// into always-on, one second long (0...1)
+    static func sleeping(_ t: Double) -> Float { Float(bezier(0, 0.81, 0.11, 0.83, at: t)) }
+
+    /// the same second for the way of the main blob to the middle
+    static func home(_ t: Double) -> Float {
+        let h = Float(bezier(0, 0.74, 0.19, 0.74, at: t))
+        return h * h * (3 - 2 * h)
+    }
+
+    /// how far the last two blobs turn on the way into always-on
+    static func turn(_ dimmed: Float) -> Float { (1 - (1 - dimmed) * (1 - dimmed)) * .pi / 4 }
+
     /// back from always-on: how much of it is left (1...0)
-    static func waking(_ t: Double) -> Float { Float(1 - bezier(0, 0.81, 0.11, 0.83, at: t)) }
+    static func waking(_ t: Double) -> Float { 1 - sleeping(t) }
+
+    static func leaving(_ t: Double) -> Float {
+        let h = 1 - Float(bezier(0, 0.74, 0.19, 0.74, at: t))
+        return h * h * (3 - 2 * h)
+    }
+
+    /// size of the upper and lower row on the way into always-on
+    static func shrinking(_ t: Double) -> V2 {
+        let a = spring(mass: 1, stiffness: 100, damping: 10, velocity: 5, at: t)
+        let b = spring(mass: 1, stiffness: 100, damping: 8, velocity: -5, at: t)
+        return V2(Float(1 - 0.05 * a), Float(1 - 0.05 * b))
+    }
 
     /// size of the upper and lower row while waking
     static func rows(_ t: Double) -> V2 {

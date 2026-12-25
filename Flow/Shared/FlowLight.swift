@@ -64,7 +64,9 @@ final class FlowLight {
     // MARK: one step
 
     /// `wrist`: tilt of the wrist (-1...1 per axis). `speed`: 1 awake, towards 0 for always-on.
-    func step(wrist: V2 = V2(0, 0), speed: Float = 1) {
+    /// `speed`: 0 = the light stands still. `centre`: how far the main blob is on its way to the middle (0...1).
+    /// `turn`: angle by which the last two blobs are turned around the middle.
+    func step(wrist: V2 = V2(0, 0), speed: Float = 1, centre: Float = 0, turn: Float = 0) {
         frame += 1
         let dt = max(0.0001, speed / 30)
         time += dt
@@ -72,14 +74,20 @@ final class FlowLight {
 
         // where the blobs are, and how fast they move
         let angle = Float(frame % 360) / 30 * 0.5235988
-        let goal = Self.clamp01(V2(0.5, 0.5) + Self.aspect * V2(sin(angle), -cos(angle)) * 0.17 - tilt * 0.38)
+        let round = Self.clamp01(V2(0.5, 0.5) + Self.aspect * V2(sin(angle), -cos(angle)) * 0.17 - tilt * 0.38)
+        let goal = round + (V2(0.5, 0.5) - round) * centre
         let smoothed = head.map { $0 + (goal - $0) * 0.5 } ?? goal
         head = smoothed
         var points = [smoothed], pushes: [Float] = [38.5], radii: [Float] = [0.2125]
         for s in Self.stirrers {
             let th = time * s.speed + s.phase
             let swing = V2(sin(s.sinPhase + s.frequency.x * th), sin(s.frequency.y * th))
-            points.append(Self.clamp01(s.centre + tilt * 0.2 + s.amplitude * swing))
+            var place = Self.clamp01(s.centre + tilt * 0.2 + s.amplitude * swing)
+            if turn != 0, points.count > 2 {
+                let q = place * 2 - 1, c = cos(turn), n = sin(turn)
+                place = V2(q.x * c - q.y * n, q.x * n + q.y * c) * 0.5 + 0.5
+            }
+            points.append(place)
             pushes.append(s.push)
             radii.append(s.radius)
         }

@@ -44,6 +44,9 @@ final class FlowDriver: ObservableObject {
         engine.still(at: date)
     }
 
+    /// Apple stops the light while the look is being changed
+    func set(editing: Bool) { engine.set(editing: editing) }
+
     func prepareStyles() { engine.prepareStyles(at: Date()) }
 
     func save() {

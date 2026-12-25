@@ -1,8 +1,7 @@
 import Foundation
 
 /// For every pixel: how far it is from the edge of the glass (points, negative inside) and which way that edge faces.
-/// Both come from the curves themselves. Edge directions are blended along the curve, because the lens
-/// magnifies the smallest jump into a visible crack.
+/// The distance comes from the curves themselves, the direction from how the distance changes to the next pixels.
 final class FlowField: @unchecked Sendable {
     static let width = 324, height = 394
     static let far: Float = 99
@@ -14,7 +13,7 @@ final class FlowField: @unchecked Sendable {
     /// one large number instead of two rows
     let single: Bool
 
-    init(hour: Int, minute: Int, style: FlowStyle) {
+    init(hour: Int, minute: Int, style: FlowStyle, outlines: FlowOutlines? = FlowOutlines.shared) {
         let n = Self.width * Self.height
         d = .allocate(capacity: n)
         nx = .allocate(capacity: n)
@@ -24,8 +23,12 @@ final class FlowField: @unchecked Sendable {
         ny.initialize(repeating: 0, count: n)
         self.style = style
         single = minute == 0
-        for piece in FlowLayout.pieces(hour: hour, minute: minute, style: style) { add(piece) }
-        soften()
+        if let outlines {
+            FlowDistance.measure(outlines.contours(hour: hour, minute: minute, style: style), into: d, width: Self.width, height: Self.height)
+        } else {
+            for piece in FlowLayout.pieces(hour: hour, minute: minute, style: style) { add(piece) }
+        }
+        face()
     }
 
     deinit {
@@ -172,41 +175,23 @@ final class FlowField: @unchecked Sendable {
         }
     }
 
-    /// Along the middle of a piece the direction flips from one side to the other. Averaging a few pixels lets
-    /// the bending fade to nothing there instead of jumping.
-    private func soften() {
+    /// which way the edge faces: the difference of the distance between the neighbours on both sides
+    private func face() {
         let w = Self.width, h = Self.height
-        let weights: [Float] = [1, 4, 6, 4, 1]
-        var ax = [Float](repeating: 0, count: w * h), ay = ax
-        func pass(_ step: Int, _ sx: UnsafePointer<Float>, _ sy: UnsafePointer<Float>, _ tx: inout [Float], _ ty: inout [Float]) {
-            for y in 2..<(h - 2) {
-                for x in 2..<(w - 2) {
-                    let i = y * w + x
-                    if d[i] > 1.6 { continue }
-                    var a: Float = 0, b: Float = 0, sum: Float = 0
-                    for k in -2...2 {
-                        let j = i + k * step
-                        if d[j] > 1.6 { continue }
-                        let weight = weights[k + 2]
-                        a += sx[j] * weight
-                        b += sy[j] * weight
-                        sum += weight
-                    }
-                    tx[i] = a / sum
-                    ty[i] = b / sum
+        for y in 0..<h {
+            for x in 0..<w {
+                let i = y * w + x
+                if d[i] > 2 {
+                    nx[i] = 0
+                    ny[i] = 0
+                    continue
                 }
+                let a = d[y * w + min(w - 1, x + 1)] - d[y * w + max(0, x - 1)]
+                let b = d[min(h - 1, y + 1) * w + x] - d[max(0, y - 1) * w + x]
+                let l = max((a * a + b * b).squareRoot(), 1e-9)
+                nx[i] = a / l
+                ny[i] = b / l
             }
-        }
-        pass(1, nx, ny, &ax, &ay)
-        var bx = ax, by = ay
-        ax.withUnsafeBufferPointer { px in
-            ay.withUnsafeBufferPointer { py in
-                pass(w, px.baseAddress!, py.baseAddress!, &bx, &by)
-            }
-        }
-        for i in 0..<(w * h) where d[i] <= 1.6 {
-            nx[i] = bx[i]
-            ny[i] = by[i]
         }
     }
 }
@@ -307,101 +292,5 @@ private struct FlowPath {
         let side = sideA[index] * (1 - along) + sideB[index] * along
         let atEnd = !closed && ((index == 0 && along <= 0) || (index == n - 1 && along >= 1))
         return Hit(distance: best.squareRoot(), point: a[index] + ab[index] * along, side: side / max(length(side), 1e-6), atEnd: atEnd)
-    }
-}
-
-/// What each glass pixel shows: where the lens looks, how much of the pixel is glass, how bright the rim is.
-struct FlowGlass {
-    struct Setup: Equatable {
-        /// size of the upper and lower row (1 awake, 0.95 always-on)
-        var rows = V2(1, 1)
-        /// width of the bright rim in points
-        var rim: Float = 1.5
-        /// makes all pieces thinner (while the style changes)
-        var thinner: Float = 0
-    }
-
-    /// the pixels, and where the samples of each one start
-    private(set) var index: [Int32] = []
-    private(set) var first: [Int32] = []
-    /// per sample: position in the half-size picture, how much of the pixel it covers, how bright the rim is
-    private(set) var x: [Float] = []
-    private(set) var y: [Float] = []
-    private(set) var cover: [Float] = []
-    private(set) var rim: [Float] = []
-
-    static let lensDepth: Float = 11
-    /// cos 70 degrees
-    static let spread: Float = 0.34202
-
-    mutating func build(_ field: FlowField, _ setup: Setup) {
-        index.removeAll(keepingCapacity: true)
-        first.removeAll(keepingCapacity: true)
-        x.removeAll(keepingCapacity: true)
-        y.removeAll(keepingCapacity: true)
-        cover.removeAll(keepingCapacity: true)
-        rim.removeAll(keepingCapacity: true)
-        let w = FlowField.width, h = FlowField.height
-        let lens = field.style.lens
-        let plain = setup.rows == V2(1, 1)
-        for py in 0..<h {
-            let upper = field.single || Float(py) < Float(h) / 2
-            let s = upper ? setup.rows.x : setup.rows.y
-            let cy = field.single ? Float(h) / 2 : (upper ? FlowLayout.rowCentres.0 : FlowLayout.rowCentres.1) * 2
-            let cx = Float(w) / 2
-            let fy = (Float(py) + 0.5 - cy) / s + cy - 0.5
-            for px in 0..<w {
-                var d: Float, nx: Float, ny: Float
-                if plain {
-                    let i = py * w + px
-                    d = field.d[i]
-                    if d > 0.6 { continue }
-                    nx = field.nx[i]
-                    ny = field.ny[i]
-                } else {
-                    let fx = (Float(px) + 0.5 - cx) / s + cx - 0.5
-                    let ix = Int(fx.rounded(.down)), iy = Int(fy.rounded(.down))
-                    if ix < 0 || iy < 0 || ix >= w - 1 || iy >= h - 1 { continue }
-                    let i = iy * w + ix
-                    let near = (fx - Float(ix) < 0.5 ? 0 : 1) + (fy - Float(iy) < 0.5 ? 0 : w)
-                    if field.d[i + near] > 1.6 { continue }
-                    let tx = fx - Float(ix), ty = fy - Float(iy)
-                    let a = (1 - tx) * (1 - ty), b = tx * (1 - ty), c = (1 - tx) * ty, e = tx * ty
-                    d = field.d[i] * a + field.d[i + 1] * b + field.d[i + w] * c + field.d[i + w + 1] * e
-                    nx = field.nx[i] * a + field.nx[i + 1] * b + field.nx[i + w] * c + field.nx[i + w + 1] * e
-                    ny = field.ny[i] * a + field.ny[i + 1] * b + field.ny[i + w] * c + field.ny[i + w + 1] * e
-                    d *= s
-                }
-                d += setup.thinner
-                let l = max((nx * nx + ny * ny).squareRoot(), 1e-5)
-                let ux = nx / l, uy = ny / l
-                // half the pixel's size in the direction of the edge
-                let reach = 0.25 * (abs(ux) + abs(uy))
-                if d >= reach { continue }
-                // light from straight above, and the same light from below
-                let lit = min(1, max(0, (abs(uy) - Self.spread) / (1 - Self.spread)))
-                // one pixel at the edge looks at a wide strip of the background: several samples, or it sparkles
-                let count = d > -1.25 ? 6 : (d > -3.5 ? 3 : 1)
-                let width = 2 * reach / Float(count)
-                let started = x.count
-                for k in 0..<count {
-                    let o = (Float(k) + 0.5) * width - reach
-                    let depth = -(d + o)
-                    let inside = min(1, max(0, 0.5 + depth / width))
-                    if inside <= 0 { continue }
-                    let t = min(1, max(0, depth / Self.lensDepth))
-                    let shift = lens * (1 - (t * (2 - t)).squareRoot())
-                    x.append((Float(px) + 0.5) / 2 + ux * o - shift * nx - 0.5)
-                    y.append((Float(py) + 0.5) / 2 + uy * o - shift * ny - 0.5)
-                    cover.append(inside / Float(count))
-                    rim.append(lit * min(1, max(0, (setup.rim - depth) / width + 0.5)))
-                }
-                if x.count > started {
-                    index.append(Int32(py * w + px))
-                    first.append(Int32(started))
-                }
-            }
-        }
-        first.append(Int32(x.count))
     }
 }

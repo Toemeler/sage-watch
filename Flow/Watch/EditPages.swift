@@ -52,12 +52,21 @@ enum EditPage: Int, CaseIterable, Hashable {
     }
 }
 
-/// Title and button over the small face.
+/// Title, button, and the grey outline around the small face.
 struct LibraryOverlay: View {
+    /// size of the small face (1 = full screen) and how far it is moved up
+    let size: CGFloat
+    let lift: CGFloat
     let open: () -> Void
 
     var body: some View {
         ZStack {
+            // 3 pt wide, 6 pt away from the face
+            RoundedRectangle(cornerRadius: 37 * size, style: .continuous)
+                .strokeBorder(Color(white: 0.25), lineWidth: 3)
+                .frame(width: 162 * size + 18, height: 197 * size + 18)
+                .position(x: 81, y: 98.5 + lift)
+                .allowsHitTesting(false)
             Text("Flow")
                 .font(.system(size: 13))
                 .foregroundStyle(.white)
@@ -97,19 +106,20 @@ private struct GlassCapsule: ViewModifier {
 struct EditOverlay: View {
     static let pageWidth: CGFloat = 172
 
-    let page: EditPage
-    let pull: CGFloat
-    let look: FlowLook
-    let crown: Double
-
     /// how far the pages are moved: 0 = first page, 1 = second
-    private var place: CGFloat { CGFloat(page.rawValue) - pull / Self.pageWidth }
+    let place: CGFloat
+    let look: FlowLook
+    /// how far the crown is past the first or last option (0...1)
+    let over: Double
 
     var body: some View {
         ZStack {
             tabs
             ForEach(EditPage.allCases, id: \.self) { p in
-                keyline(p).offset(x: (CGFloat(p.rawValue) - place) * Self.pageWidth)
+                keyline(p)
+                    .scaleEffect(1 - 0.15 * over)
+                    .opacity(1 - 0.5 * over)
+                    .offset(x: (CGFloat(p.rawValue) - place) * Self.pageWidth)
             }
             ColorColumn(position: EditPage.color.position(in: look))
                 .offset(x: (2 - place) * Self.pageWidth)
@@ -154,7 +164,7 @@ struct EditOverlay: View {
 
     private func keyline(_ p: EditPage) -> some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 28.3, style: .continuous)
+            RoundedRectangle(cornerRadius: 25.48, style: .continuous)
                 .strokeBorder(Color.green, lineWidth: 1.5)
                 .frame(width: 141.44, height: 168.44)
                 .position(x: 81, y: 98.5)
@@ -173,27 +183,52 @@ struct EditOverlay: View {
     }
 }
 
-/// Round swatches at the right edge. The ring stays, the crown moves the column.
+/// Round swatches at the right edge. The ring stays, the crown moves the column. Towards both ends the dots get
+/// smaller along a curve and move together, so that the gaps stay 9 pt.
 private struct ColorColumn: View {
     let position: Double
 
+    private struct Dot: Identifiable {
+        var id: Int
+        var y: Double
+        var size: Double
+    }
+
+    private var dots: [Dot] {
+        var all = FlowColor.all.indices.map { i -> Dot in
+            let y = (Double(i) - position) * 19
+            let u = min(0.9999, max(0, (abs(y) - 5) / 96))
+            return Dot(id: i, y: y, size: pow(1 - min(1, pow(u, 1.61) / 0.89), 1 / 1.61))
+        }
+        var moved = 0.0
+        for i in all.indices.reversed() where all[i].y < 0 {
+            let less = 10 * (1 - all[i].size)
+            all[i].y += moved + less / 2
+            moved += less
+        }
+        moved = 0
+        for i in all.indices where all[i].y > 0 {
+            let less = 10 * (1 - all[i].size)
+            all[i].y -= moved + less / 2
+            moved += less
+        }
+        return all.filter { $0.size > 0.01 }
+    }
+
     var body: some View {
         ZStack {
-            ForEach(Array(FlowColor.all.enumerated()), id: \.element.id) { i, color in
-                let y = (Double(i) - position) * 19
-                if abs(y) < 90 {
-                    Circle()
-                        .fill(LinearGradient(stops: Self.stops(color), startPoint: .top, endPoint: .bottom))
-                        .frame(width: 10, height: 10)
-                        .offset(y: y)
-                        .opacity(abs(y) > 72 ? 0.35 : 1)
-                }
+            ForEach(dots) { dot in
+                Circle()
+                    .fill(LinearGradient(stops: Self.stops(FlowColor.all[dot.id]), startPoint: .top, endPoint: .bottom))
+                    .frame(width: 10, height: 10)
+                    .scaleEffect(dot.size)
+                    .offset(y: dot.y)
             }
             Circle()
                 .strokeBorder(.white, lineWidth: 1.5)
                 .frame(width: 17, height: 17)
         }
-        .frame(width: 17, height: 170)
+        .frame(width: 17, height: 197)
         .position(x: 152.5, y: 98.5)
     }
 
@@ -205,25 +240,65 @@ private struct ColorColumn: View {
     }
 }
 
-/// Reads the crown: one firm click per option, and the way between two options.
-struct CrownReader: View {
-    let last: Int
-    @Binding var position: Double
-    let turned: (Double) -> Void
+/// The swipe between the pages: the system's own paging, invisible. Only its position is used.
+struct PageScroller: View {
+    let moved: (CGFloat) -> Void
     let rested: () -> Void
-    @FocusState private var focused: Bool
 
     var body: some View {
-        Color.clear
-            .frame(width: 1, height: 1)
-            .focusable()
-            .focusEffectDisabled()
-            .focused($focused)
-            // one step more on both ends, so that the first and last option can give way
-            .digitalCrownRotation(detent: $position, from: -1, through: Double(last + 1), by: 1, sensitivity: .low,
-                                  isContinuous: false, isHapticFeedbackEnabled: true,
-                                  onChange: { event in turned(event.offset) }, onIdle: { rested() })
-            .digitalCrownAccessory(.hidden)
-            .onAppear { focused = true }
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 0) {
+                ForEach(EditPage.allCases, id: \.self) { _ in
+                    Color.clear
+                        .frame(width: EditOverlay.pageWidth, height: 197)
+                        .contentShape(Rectangle())
+                }
+            }
+        }
+        .scrollTargetBehavior(.paging)
+        .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.x / EditOverlay.pageWidth } action: { _, now in moved(now) }
+        .onScrollPhaseChange { _, phase in if phase == .idle { rested() } }
+        .frame(width: EditOverlay.pageWidth, height: 197)
+    }
+}
+
+/// The crown: the system's own paging with 150 pt per option, invisible. Only its position is used.
+struct CrownScroller: View {
+    static let step: CGFloat = 150
+
+    let count: Int
+    let start: Double
+    let turned: (Double) -> Void
+    let rested: () -> Void
+
+    @State private var position = ScrollPosition(edge: .top)
+    /// false until the list stands at the current option
+    @State private var ready = false
+    @State private var option = 0
+
+    var body: some View {
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(spacing: 0) {
+                ForEach(0..<count, id: \.self) { _ in Color.clear.frame(width: 162, height: Self.step) }
+            }
+        }
+        .scrollPosition($position)
+        .scrollTargetBehavior(.paging)
+        .onScrollGeometryChange(for: Double.self) { Double($0.contentOffset.y / Self.step) } action: { _, now in
+            guard ready else {
+                if abs(now - start) < 0.02 { ready = true }
+                return
+            }
+            turned(now)
+            option = min(count - 1, max(0, Int(now.rounded())))
+        }
+        .onScrollPhaseChange { _, phase in if ready, phase == .idle { rested() } }
+        .sensoryFeedback(.selection, trigger: option) { _, _ in ready }
+        .frame(width: 162, height: Self.step)
+        .onAppear {
+            option = Int(start.rounded())
+            position.scrollTo(y: CGFloat(start) * Self.step)
+            if start < 0.02 { ready = true }
+        }
     }
 }
