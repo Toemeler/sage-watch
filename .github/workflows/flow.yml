@@ -1,0 +1,93 @@
+name: Build Sage Flow
+
+# Only the Flow watch face, as its own app. No release is published: the update button of Sage Data
+# looks at the releases of this repository and must not find this app.
+on:
+  push:
+    branches: [flow-face]
+    paths: ["Flow/**", ".github/workflows/flow.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: flow-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FAST_FLAGS: COMPILER_INDEX_STORE_ENABLE=NO DEBUG_INFORMATION_FORMAT=dwarf CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
+
+jobs:
+  ipa:
+    runs-on: macos-26
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: Flow
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: |
+          XC=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          echo "Using $XC"; sudo xcode-select -s "$XC"
+
+      - name: Generate project
+        run: brew install -q xcodegen && xcodegen generate --quiet
+
+      - name: Build iPhone app with embedded watch app (unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild -project SageFlow.xcodeproj -scheme SageFlow -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath build \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} $FAST_FLAGS build | xcbeautify --quiet
+
+      - name: Package IPA (ad-hoc signed with entitlements, signed again on install)
+        run: |
+          set -e
+          APP=build/Build/Products/Release-iphoneos/SageFlow.app
+          WATCH="$APP/Watch/SageFlowWatch.app"
+          test -d "$WATCH" || { echo "::error::watch app not embedded"; exit 1; }
+          python3 ../scripts/check_platform.py "$WATCH/SageFlowWatch"
+          codesign -f -s - --entitlements Watch/Flow.entitlements "$WATCH"
+          codesign -f -s - --entitlements iOS/Flow.entitlements "$APP"
+          mkdir -p out/Payload && cp -R "$APP" out/Payload/
+          (cd out && zip -qry Sage-Flow.ipa Payload)
+          ls -la out/*.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Sage-Flow-${{ github.run_number }}
+          path: Flow/out/Sage-Flow.ipa
+
+  tests:
+    runs-on: macos-26
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: Flow
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: |
+          XC=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          sudo xcode-select -s "$XC"
+
+      - name: Generate project
+        run: brew install -q xcodegen && xcodegen generate --quiet
+
+      - name: Unit tests (iPhone simulator)
+        run: |
+          set -o pipefail
+          SIM=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print(next(x['udid'] for k,v in d.items() if 'iOS' in k for x in v if x['name'].startswith('iPhone')))")
+          mkdir -p face
+          TEST_RUNNER_FACE_OUT="$PWD/face" xcodebuild test -project SageFlow.xcodeproj -scheme SageFlow -destination "id=$SIM" \
+            -derivedDataPath build-test $FAST_FLAGS | xcbeautify
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: face
+          path: Flow/face
