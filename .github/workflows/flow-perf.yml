@@ -26,8 +26,6 @@ jobs:
         run: |
           XC=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
           echo "Using $XC"; sudo xcode-select -s "$XC"
-      - name: What the watch SDK and this Mac can do
-        run: bash Flow/Perf/probe.sh
       - name: Time and pictures of the picture calculation
         run: |
           python3 -m pip install -q --break-system-packages numpy || python3 -m pip install -q numpy

@@ -30,13 +30,14 @@ state() { # name, launch arguments
 measure() {
   local label=$1 pid=$2 extra=""
   for p in backboardd SimRenderServer Carousel; do local q=$(render $p); [ -n "$q" ] && extra="$extra $label:_$p=$q"; done
-  "$METER" 25 "$label:_app=$pid" $extra | tee -a "$OUT/states.md"
+  "$METER" ${SECONDS_FOR:-25} "$label:_app=$pid" $extra | tee -a "$OUT/states.md"
   sample "$pid" 5 -file "$OUT/sample-$label.txt" >/dev/null 2>&1
   xcrun simctl io "$W" screenshot "$OUT/$label.png" >/dev/null 2>&1
 }
 printf '| state and process | processor ms per s | app code | system | wake-ups per s | from deep idle | memory MB |\n|---|---|---|---|---|---|---|\n' > "$OUT/states.md"
 state awake
-state always-on -flow.alwaysOn YES
+# 60 s: exactly one minute change is inside
+SECONDS_FOR=60 state always-on -flow.alwaysOn YES
 xcrun simctl terminate "$W" $ID 2>/dev/null
 TEST_RUNNER_FLOW_HOLD=1 xcodebuild test-without-building -project SageFlow.xcodeproj -scheme SageFlowWatch -destination "id=$W" -derivedDataPath build-perf \
   -only-testing:FlowWatchUITests/PerfUITests > "$OUT/uitest.log" 2>&1 &

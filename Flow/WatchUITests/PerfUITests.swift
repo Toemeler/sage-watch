@@ -14,6 +14,6 @@ final class PerfUITests: XCTestCase {
         edit.tap()
         XCTAssertTrue(app.staticTexts["SCHRIFTART"].waitForExistence(timeout: 10))
         print("FLOW editor open")
-        sleep(55)
+        sleep(100)
     }
 }
