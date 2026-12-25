@@ -15,13 +15,25 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # seconds instead of minutes: finds mistakes in the C code before a Mac is free
-  core:
+  # the same comparison on an ARM Linux machine: those are always free, Macs are not
+  linux:
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - run: clang --version | head -1; clang -O3 -Wall -Wextra -Werror -c Flow/Shared/FlowCore.c -o /tmp/core.o && size /tmp/core.o
+        with:
+          fetch-depth: 0
+      - run: clang -O3 -Wall -Wextra -Werror -c Flow/Shared/FlowCore.c -o /tmp/core.o
+      - run: |
+          python3 -m pip install -q --break-system-packages numpy
+          bash Flow/Perf/bench_linux.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: picture-linux
+          path: |
+            Flow/perf-out/*.md
+            Flow/perf-out/pictures-*
 
   picture:
     runs-on: macos-15
