@@ -1,5 +1,6 @@
 import ImageIO
 import UniformTypeIdentifiers
+import UIKit
 import XCTest
 @testable import SageFlow
 
@@ -66,6 +67,22 @@ final class FlowTests: XCTestCase {
         wait(2)
         XCTAssertGreaterThan(count, resting + 10)
         engine.pause()
+    }
+
+    /// the green tag and the colour column stand where they were measured
+    func testEditorPlaces() {
+        XCTAssertEqual(EditSizes.tag("").height, 14.5)
+        XCTAssertEqual(EditSizes.tagTop("I"), 182)
+        XCTAssertEqual(EditSizes.tag("DIAMANTSCHWARZ").height, 26.5, "too long for one line")
+        XCTAssertLessThanOrEqual(EditSizes.tag("DIAMANTSCHWARZ").width, EditSizes.nameWidth + 6)
+        XCTAssertEqual(EditSizes.column.top, 15.5)
+        XCTAssertEqual(EditSizes.column.bottom, 192)
+        let empty = NSAttributedString(string: "", attributes: [.font: UIFont.systemFont(ofSize: 10, weight: .heavy)])
+            .boundingRect(with: CGSize(width: 71, height: 1000), options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
+        print("FLOW empty name \(empty.height), ten point line \(UIFont.systemFont(ofSize: 10, weight: .heavy).lineHeight)")
+        for c in FlowColor.all { print("FLOW tag \(c.name.uppercased()) \(EditSizes.tag(c.name.uppercased()))") }
+        XCTAssertEqual(EditSizes.dot(0), 1)
+        XCTAssertEqual(EditSizes.dot(95), 0, accuracy: 0.001)
     }
 
     // MARK: glass

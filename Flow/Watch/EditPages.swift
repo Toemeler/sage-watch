@@ -163,21 +163,23 @@ struct EditOverlay: View {
     }
 
     private func keyline(_ p: EditPage) -> some View {
-        ZStack {
+        let name = p.name(of: Int(p.position(in: look).rounded()))
+        let tag = EditSizes.tag(name)
+        return ZStack {
             RoundedRectangle(cornerRadius: 25.48, style: .continuous)
                 .strokeBorder(Color.green, lineWidth: 1.5)
                 .frame(width: 141.44, height: 168.44)
                 .position(x: 81, y: 98.5)
-            Text(p.name(of: Int(p.position(in: look).rounded())))
-                .font(.system(size: 12, weight: .bold))
+            Text(EditSizes.dividable(name))
+                .accessibilityLabel(name)
+                .font(.system(size: 10, weight: .heavy))
                 .foregroundStyle(.black)
-                .lineLimit(1)
-                .padding(.horizontal, 5)
-                .frame(minWidth: 18)
-                .frame(height: 15)
-                .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Color.green))
-                .fixedSize()
-                .position(x: 81, y: 182.2)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(width: EditSizes.nameWidth)
+                .frame(width: tag.width, height: tag.height)
+                .background(RoundedRectangle(cornerRadius: 3, style: .continuous).fill(Color.green))
+                .position(x: 81, y: EditSizes.tagTop(name) + tag.height / 2)
         }
         .frame(width: 162, height: 197)
     }
@@ -197,8 +199,7 @@ private struct ColorColumn: View {
     private var dots: [Dot] {
         var all = FlowColor.all.indices.map { i -> Dot in
             let y = (Double(i) - position) * 19
-            let u = min(0.9999, max(0, (abs(y) - 5) / 96))
-            return Dot(id: i, y: y, size: pow(1 - min(1, pow(u, 1.61) / 0.89), 1 / 1.61))
+            return Dot(id: i, y: y, size: EditSizes.dot(y))
         }
         var moved = 0.0
         for i in all.indices.reversed() where all[i].y < 0 {
@@ -229,7 +230,7 @@ private struct ColorColumn: View {
                 .frame(width: 17, height: 17)
         }
         .frame(width: 17, height: 197)
-        .position(x: 152.5, y: 98.5)
+        .position(x: 152.5, y: (EditSizes.column.top + EditSizes.column.bottom) / 2)
     }
 
     private static func stops(_ c: FlowColor) -> [Gradient.Stop] {
