@@ -40,8 +40,12 @@ jobs:
 
   simulator:
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 25
     if: contains(github.event.head_commit.message, '[sim]')
+    strategy:
+      fail-fast: false
+      matrix:
+        state: [awake, always-on, editing]
     defaults:
       run:
         working-directory: Flow
@@ -55,18 +59,16 @@ jobs:
           sudo xcode-select -s "$XC"
       - name: Start the watch simulator
         run: |
-          brew install -q xcodegen
+          brew install -q xcodegen & B=$!
           python3 watch_sim.py > sim.txt; cat sim.txt
           W=$(tail -1 sim.txt); echo "W=$W" >> "$GITHUB_ENV"
           xcrun simctl boot "$W" || true
           xcrun simctl bootstatus "$W" -b | tail -2
-      - name: Before
-        run: bash Perf/simulator.sh "$W" before
-      - name: Now
-        if: always()
-        run: git diff --quiet e88c2d3cedb391c5dcf6d4177e36fcce04a81bcd HEAD -- Shared Watch/FlowDriver.swift || bash Perf/simulator.sh "$W" now
+          wait $B
+      - name: Old and new version, one after the other
+        run: bash Perf/simulator.sh "$W" ${{ matrix.state }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: simulator
+          name: simulator-${{ matrix.state }}
           path: Flow/perf-out/sim-*
