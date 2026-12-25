@@ -241,25 +241,41 @@ private struct ColorColumn: View {
     }
 }
 
-/// The swipe between the pages: the system's own paging, invisible. Only its position is used.
-struct PageScroller: View {
+/// The swipe between the pages: the system's own page view, invisible. Only its position is used.
+/// Not a second scroll view: watchOS would give it the crown, and the crown must move the options.
+struct PageSwiper: View {
     let moved: (CGFloat) -> Void
     let rested: () -> Void
 
+    @State private var page = EditPage.style
+    @State private var onTheWay = false
+
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 0) {
-                ForEach(EditPage.allCases, id: \.self) { _ in
-                    Color.clear
-                        .frame(width: EditOverlay.pageWidth, height: 197)
-                        .contentShape(Rectangle())
-                }
+        TabView(selection: $page) {
+            ForEach(EditPage.allCases, id: \.self) { p in
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("pages")).minX } action: { x in
+                        // only a page that is at least partly visible knows where the pages are
+                        if abs(x) < EditOverlay.pageWidth { place(CGFloat(p.rawValue) - x / EditOverlay.pageWidth) }
+                    }
+                    .tag(p)
             }
         }
-        .scrollTargetBehavior(.paging)
-        .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.x / EditOverlay.pageWidth } action: { _, now in moved(now) }
-        .onScrollPhaseChange { _, phase in if phase == .idle { rested() } }
+        .tabViewStyle(.page(indexDisplayMode: .never))
+        .coordinateSpace(.named("pages"))
         .frame(width: EditOverlay.pageWidth, height: 197)
+    }
+
+    private func place(_ now: CGFloat) {
+        moved(now)
+        if abs(now - now.rounded()) > 0.005 {
+            onTheWay = true
+        } else if onTheWay {
+            onTheWay = false
+            moved(now.rounded())
+            rested()
+        }
     }
 }
 

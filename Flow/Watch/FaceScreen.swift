@@ -58,7 +58,9 @@ struct FaceScreen: View {
             if stage == .editing {
                 EditOverlay(place: place, look: driver.look, over: over)
                     .opacity(Double(edit))
-                TrialScrollers(page: page, start: page.position(in: driver.look), turned: turned, rested: rested, moved: swiped, landed: landed)
+                CrownScroller(count: page.count, start: page.position(in: driver.look), turned: turned, rested: rested)
+                    .id(page)
+                PageSwiper(moved: swiped, rested: landed)
             }
         }
         .frame(width: 162, height: 197)
