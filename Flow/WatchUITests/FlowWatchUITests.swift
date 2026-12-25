@@ -64,10 +64,19 @@ final class FlowWatchUITests: XCTestCase {
         shot("10-face-again")
         XCTAssertFalse(edit.exists, "a tap goes back to the face")
 
-        // saved: still there after a restart
-        app.terminate()
+    }
+
+    /// what was chosen is still there after a restart
+    func testRemembersTheLook() {
+        app.launchArguments = ["-flow.noWorkout", "YES", "-flow.color", "hero03", "-flow.style", "1"]
         app.launch()
         sleep(3)
-        shot("11-after-restart")
+        shot("11-saved-look")
+        app.press(forDuration: 1.2)
+        let edit = app.buttons["Bearbeiten"]
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
+        edit.tap()
+        XCTAssertTrue(text("II"), "the saved style is selected")
+        XCTAssertTrue(text("III"), "the saved colour is selected")
     }
 }

@@ -159,7 +159,7 @@ final class FlowField: @unchecked Sendable {
         guard !from.isEmpty else { return }
         let outline = FlowPath(from: from, to: to)
         for y in 0..<h {
-            for x in 0..<w {
+            for x in 0..<w where rough[y * w + x] < 2.5 {
                 let hit = outline.nearest(place(x, y))
                 let e = rough[y * w + x] < 0 ? -hit.distance : hit.distance
                 let i = (y0 + y) * Self.width + x0 + x

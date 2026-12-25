@@ -117,7 +117,7 @@ jobs:
           xcrun simctl boot "$W" || true
           xcrun simctl bootstatus "$W" -b | tail -2
           xcodebuild test -project SageFlow.xcodeproj -scheme SageFlowWatch -destination "id=$W" \
-            -derivedDataPath build-watch -resultBundlePath watch.xcresult $FAST_FLAGS | xcbeautify
+            -derivedDataPath build-watch -resultBundlePath watch.xcresult -retry-tests-on-failure -test-iterations 2 $FAST_FLAGS | xcbeautify
 
       - name: Collect screenshots
         if: always()

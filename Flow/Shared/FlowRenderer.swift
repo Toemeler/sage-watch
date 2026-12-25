@@ -61,11 +61,20 @@ final class FlowRenderer {
     private var bent = [UInt8](repeating: 0, count: FlowLight.dw * FlowLight.dh)
 
     /// where a row or column of pixels looks, and how strongly it is bent
-    private struct Axis {
-        var at: [Float], bend: [Float]
+    private final class Axis {
+        let at: UnsafeMutablePointer<Float>, bend: UnsafeMutablePointer<Float>
         init(_ places: [Float], size: Int) {
-            at = places.map { ($0 + 4) / Float(size + 8) }
-            bend = at.map { 5 * max(0, 1 - abs(2 * $0 - 1)).squareRoot() }
+            at = .allocate(capacity: places.count)
+            bend = .allocate(capacity: places.count)
+            for (i, place) in places.enumerated() {
+                let q = (place + 4) / Float(size + 8)
+                at[i] = q
+                bend[i] = 5 * max(0, 1 - abs(2 * q - 1)).squareRoot()
+            }
+        }
+        deinit {
+            at.deallocate()
+            bend.deallocate()
         }
     }
     private let halfX = Axis((0..<FlowLight.dw).map { Float(2 * $0 + 1) }, size: FlowField.width)
@@ -119,12 +128,13 @@ final class FlowRenderer {
     private func spread(_ light: FlowLight) {
         let w = FlowLight.dw, h = FlowLight.dh
         let red = light.red, blue = light.blue
+        let ax = halfX.at, bx = halfX.bend, ay = halfY.at, bendY = halfY.bend
         amount.withUnsafeMutableBufferPointer { amount in
             bent.withUnsafeMutableBufferPointer { bent in
                 for y in 0..<h {
-                    let qy = halfY.at[y], by = halfY.bend[y]
+                    let qy = ay[y], by = bendY[y]
                     for x in 0..<w {
-                        let (v, moved) = Self.shine(red, blue, halfX.at[x], halfX.bend[x], qy, by)
+                        let (v, moved) = Self.shine(red, blue, ax[x], bx[x], qy, by)
                         amount[y * w + x] = v
                         bent[y * w + x] = moved > 0.25 ? 1 : 0
                     }
@@ -137,6 +147,7 @@ final class FlowRenderer {
     private func background(_ light: FlowLight, _ table: FlowTable) {
         let w = FlowLight.dw, h = FlowLight.dh, wide = Self.width
         let red = light.red, blue = light.blue
+        let ax = fullX.at, bx = fullX.bend, ay = fullY.at, bendY = fullY.bend
         out.withUnsafeMutableBufferPointer { out in
             through.withUnsafeMutableBufferPointer { through in
                 amount.withUnsafeBufferPointer { amount in
@@ -153,9 +164,9 @@ final class FlowRenderer {
                                         if near != 0 {
                                             var sum = SIMD4<Float>(repeating: 0)
                                             for n in 0..<2 {
-                                                let qy = fullY.at[2 * y + n], by = fullY.bend[2 * y + n]
+                                                let qy = ay[2 * y + n], by = bendY[2 * y + n]
                                                 for m in 0..<2 {
-                                                    let v = Self.shine(red, blue, fullX.at[2 * x + m], fullX.bend[2 * x + m], qy, by).0
+                                                    let v = Self.shine(red, blue, ax[2 * x + m], bx[2 * x + m], qy, by).0
                                                     let i = Int(v + 0.5)
                                                     out[o + n * wide + m] = packed[i]
                                                     sum += colours[i]
@@ -185,34 +196,54 @@ final class FlowRenderer {
     }
 
     private func digits(_ table: FlowTable) {
+        let glass = self.glass
+        out.withUnsafeMutableBufferPointer { out in
+            through.withUnsafeBufferPointer { through in
+                glass.index.withUnsafeBufferPointer { index in
+                    glass.first.withUnsafeBufferPointer { first in
+                        glass.x.withUnsafeBufferPointer { x in
+                            glass.y.withUnsafeBufferPointer { y in
+                                glass.cover.withUnsafeBufferPointer { cover in
+                                    glass.rim.withUnsafeBufferPointer { rim in
+                                        Self.paint(out, through, index, first, x, y, cover, rim)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private static func paint(_ out: UnsafeMutableBufferPointer<UInt32>, _ through: UnsafeBufferPointer<SIMD4<Float>>,
+                              _ index: UnsafeBufferPointer<Int32>, _ first: UnsafeBufferPointer<Int32>,
+                              _ x: UnsafeBufferPointer<Float>, _ y: UnsafeBufferPointer<Float>,
+                              _ cover: UnsafeBufferPointer<Float>, _ rim: UnsafeBufferPointer<Float>) {
         let w = FlowLight.dw, h = FlowLight.dh
         let white = SIMD4<Float>(repeating: 255), zero = SIMD4<Float>(repeating: 0)
         let maxX = Float(w - 1), maxY = Float(h - 1)
-        out.withUnsafeMutableBufferPointer { out in
-            through.withUnsafeBufferPointer { through in
-                for n in 0..<glass.index.count {
-                    var sum = zero, covered: Float = 0
-                    for k in Int(glass.first[n])..<Int(glass.first[n + 1]) {
-                        let fx = min(maxX, max(0, glass.x[k])), fy = min(maxY, max(0, glass.y[k]))
-                        let ix = min(w - 2, Int(fx)), iy = min(h - 2, Int(fy))
-                        let tx = fx - Float(ix), ty = fy - Float(iy)
-                        let j = iy * w + ix
-                        let a = through[j] + (through[j + 1] - through[j]) * tx
-                        let b = through[j + w] + (through[j + w + 1] - through[j + w]) * tx
-                        var c = (a + (b - a) * ty).clamped(lowerBound: zero, upperBound: white)
-                        c += (white - c) * glass.rim[k]
-                        sum += c * glass.cover[k]
-                        covered += glass.cover[k]
-                    }
-                    let i = Int(glass.index[n])
-                    if covered < 0.999 {
-                        let under = out[i]
-                        let q = SIMD4<Float>(Float(under & 255), Float((under >> 8) & 255), Float((under >> 16) & 255), 0)
-                        sum += q * (1 - covered)
-                    }
-                    out[i] = Self.pack(sum)
-                }
+        for n in 0..<index.count {
+            var sum = zero, covered: Float = 0
+            for k in Int(first[n])..<Int(first[n + 1]) {
+                let fx = min(maxX, max(0, x[k])), fy = min(maxY, max(0, y[k]))
+                let ix = min(w - 2, Int(fx)), iy = min(h - 2, Int(fy))
+                let tx = fx - Float(ix), ty = fy - Float(iy)
+                let j = iy * w + ix
+                let a = through[j] + (through[j + 1] - through[j]) * tx
+                let b = through[j + w] + (through[j + w + 1] - through[j + w]) * tx
+                var c = (a + (b - a) * ty).clamped(lowerBound: zero, upperBound: white)
+                c += (white - c) * rim[k]
+                sum += c * cover[k]
+                covered += cover[k]
             }
+            let i = Int(index[n])
+            if covered < 0.999 {
+                let under = out[i]
+                let q = SIMD4<Float>(Float(under & 255), Float((under >> 8) & 255), Float((under >> 16) & 255), 0)
+                sum += q * (1 - covered)
+            }
+            out[i] = pack(sum)
         }
     }
 
