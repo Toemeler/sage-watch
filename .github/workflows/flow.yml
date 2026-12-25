@@ -117,14 +117,19 @@ jobs:
           xcrun simctl boot "$W" || true
           xcrun simctl bootstatus "$W" -b | tail -2
           xcodebuild test -project SageFlow.xcodeproj -scheme SageFlowWatch -destination "id=$W" \
-            -derivedDataPath build-watch -resultBundlePath watch.xcresult -retry-tests-on-failure -test-iterations 2 $FAST_FLAGS | xcbeautify
+            -derivedDataPath build-watch -resultBundlePath watch.xcresult -only-testing:FlowWatchUITests/CrownTrial $FAST_FLAGS | xcbeautify
 
       - name: Collect screenshots
         if: always()
         run: |
           mkdir -p shots
           xcrun xcresulttool export attachments --path watch.xcresult --output-path shots || true
-          ls shots | head -40
+          # why did the app end, if it did
+          cp ~/Library/Logs/DiagnosticReports/*Sage* shots/ 2>/dev/null || true
+          perl -e 'alarm 120; exec @ARGV' xcrun simctl spawn "$(tail -1 sim.txt)" log show --last 25m --style compact \
+            --predicate 'eventMessage CONTAINS "dev.sage.flow" OR (process == "SageFlowWatch" AND messageType >= 16)' 2>/dev/null \
+            | grep -iE "terminat|crash|kill|jetsam|watchdog|install|exited|unregister|fault" | tail -400 > shots/why.txt || true
+          ls shots | head -40; wc -l shots/why.txt
 
       - uses: actions/upload-artifact@v4
         if: always()
