@@ -7,7 +7,28 @@ struct FlowApp: App {
     @WKApplicationDelegateAdaptor(FlowDelegate.self) private var appDelegate
 
     var body: some Scene {
-        WindowGroup { FaceScreen() }
+        WindowGroup {
+            #if FLOW_METER
+            FaceScreen().modifier(TestSign()).modifier(SimulatedAlwaysOn())
+            #else
+            FaceScreen().modifier(SimulatedAlwaysOn())
+            #endif
+        }
+    }
+}
+
+/// The watch simulator has no always-on state. For measurements it can be switched on at the start.
+private struct SimulatedAlwaysOn: ViewModifier {
+    func body(content: Content) -> some View {
+        #if targetEnvironment(simulator)
+        if UserDefaults.standard.bool(forKey: "flow.alwaysOn") {
+            content.environment(\.isLuminanceReduced, true)
+        } else {
+            content
+        }
+        #else
+        content
+        #endif
     }
 }
 

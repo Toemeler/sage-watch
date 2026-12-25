@@ -10,7 +10,6 @@ final class FlowDriver: ObservableObject {
 
     private let engine = FlowEngine()
     private let motion = CMMotionManager()
-    private let motionQueue = OperationQueue()
 
     private enum Saved {
         static let style = "flow.style", cover = "flow.background", color = "flow.color"
@@ -22,7 +21,6 @@ final class FlowDriver: ObservableObject {
         let color = FlowColor.index(of: d.string(forKey: Saved.color) ?? FlowColor.standard)
         look = FlowLook(style: style, nextStyle: style, styleBlend: 0, cover: d.bool(forKey: Saved.cover) ? 1 : 0,
                         color: color, nextColor: color, colorBlend: 0)
-        motionQueue.maxConcurrentOperationCount = 1
         engine.set(look: look)
         engine.show = { [weak self] picture in
             MainActor.assumeIsolated { self?.image = picture }
@@ -59,21 +57,30 @@ final class FlowDriver: ObservableObject {
     private func startWrist() {
         guard motion.isAccelerometerAvailable, !motion.isAccelerometerActive else { return }
         if WKAccessibilityIsReduceMotionEnabled() {
-            engine.set(push: V2(0, 0))
+            engine.set(wrist: nil)
             return
         }
+        // The engine fetches the newest reading when it draws. Both run 30 times a second, so nothing is lost, and the
+        // watch does not have to wake up once more for every reading.
         motion.accelerometerUpdateInterval = 1.0 / 30
-        let engine = self.engine
-        let wrist = WristBox()
-        motion.startAccelerometerUpdates(to: motionQueue) { data, _ in
-            guard let a = data?.acceleration else { return }
-            wrist.value.add(x: a.x, y: a.y)
-            engine.set(push: wrist.value.push)
-        }
+        motion.startAccelerometerUpdates()
+        engine.set(wrist: WristReader(motion).push)
     }
 }
 
-/// only touched on the motion queue
-private final class WristBox: @unchecked Sendable {
-    var value = FlowWrist()
+/// only touched on the queue of the engine
+private final class WristReader: @unchecked Sendable {
+    private let motion: CMMotionManager
+    private var wrist = FlowWrist()
+    private var last: TimeInterval = 0
+
+    init(_ motion: CMMotionManager) { self.motion = motion }
+
+    func push() -> V2 {
+        if let data = motion.accelerometerData, data.timestamp != last {
+            last = data.timestamp
+            wrist.add(x: data.acceleration.x, y: data.acceleration.y)
+        }
+        return wrist.push
+    }
 }

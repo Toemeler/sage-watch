@@ -87,6 +87,37 @@ final class FlowTests: XCTestCase {
 
     // MARK: glass
 
+    /// FlowCore.c draws the glass, FlowGlass.swift describes it: after a change in one of them the other has to follow
+    func testQuickPicture() {
+        let light = FlowLight()
+        for _ in 0..<200 { light.step() }
+        let quick = FlowRenderer(), model = FlowRenderer()
+        defer { FlowRenderer.quick = true }
+        var look = FlowLook()
+        look.color = FlowColor.index(of: "jetblack")
+        look.nextColor = look.color
+        for (h, m, style, dimmed, cover, blend) in [(22, 36, FlowStyle.one, Float(0), Float(0), Float(0)), (14, 58, .two, 0, 0, 0), (10, 0, .two, 0.3, 0, 0),
+                                                    (9, 47, .one, 1, 0, 0), (22, 36, .two, 0, 1, 0), (22, 36, .one, 0, 0.4, 0.3)] {
+            look.style = style
+            look.nextStyle = blend > 0 ? (style == .one ? .two : .one) : style
+            look.styleBlend = blend
+            look.cover = cover
+            let field = FlowField(hour: h, minute: m, style: look.shownStyle)
+            let setup = FlowGlass.Setup(rows: V2(1 - 0.05 * dimmed, 1 - 0.04 * dimmed), rim: 1.5 + 0.5 * dimmed)
+            FlowRenderer.quick = true
+            quick.draw(light: light, field: field, look: look, setup: setup, dimmed: dimmed)
+            FlowRenderer.quick = false
+            model.draw(light: light, field: field, look: look, setup: setup, dimmed: dimmed)
+            var biggest = 0, off = 0
+            for (a, b) in zip(quick.bytes, model.bytes) where a != b {
+                biggest = max(biggest, abs(Int(a) - Int(b)))
+                off += 1
+            }
+            XCTAssertLessThanOrEqual(biggest, 2, "\(h):\(m), style \(style), always-on \(dimmed), background off \(cover)")
+            XCTAssertLessThan(off, quick.bytes.count / 20)
+        }
+    }
+
     /// a made-up digit file: a square of 80 pt with a round hole
     static func sampleFile() throws -> Data {
         let k = 0.25 * 0.5522847

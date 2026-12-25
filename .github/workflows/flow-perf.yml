@@ -1,0 +1,126 @@
+name: Sage Flow performance
+
+# Measurements only: nothing is built for the watch here and nothing is published.
+on:
+  push:
+    branches: ["claude/flow-perf-*"]
+    paths: ["Flow/Perf/**", "Flow/Shared/**", "Flow/Watch/**", ".github/workflows/flow-perf.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: flow-perf-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # the same comparison on an ARM Linux machine: those are always free, Macs are not
+  linux:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: clang -O3 -Wall -Wextra -Werror -c Flow/Shared/FlowCore.c -o /tmp/core.o
+      - run: |
+          python3 -m pip install -q --break-system-packages numpy
+          bash Flow/Perf/bench_linux.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: picture-linux
+          path: |
+            Flow/perf-out/*.md
+            Flow/perf-out/pictures-*
+
+  # on a Mac only when asked for: [mac]
+  picture:
+    runs-on: macos-15
+    if: contains(github.event.head_commit.message, '[mac]')
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Select Xcode
+        run: |
+          XC=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          echo "Using $XC"; sudo xcode-select -s "$XC"
+      - name: Time and pictures of the picture calculation
+        run: |
+          python3 -m pip install -q --break-system-packages numpy || python3 -m pip install -q numpy
+          bash Flow/Perf/bench.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: picture
+          path: |
+            Flow/perf-out/*.md
+            Flow/perf-out/pictures-*
+
+  # everything in one job: Macs are scarce, and only numbers of the same machine can be compared
+  simulator:
+    runs-on: macos-15
+    timeout-minutes: 40
+    if: contains(github.event.head_commit.message, '[sim]')
+    defaults:
+      run:
+        working-directory: Flow
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Select Xcode
+        run: |
+          XC=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          sudo xcode-select -s "$XC"
+      - name: Start the watch simulator
+        run: |
+          brew install -q xcodegen & B=$!
+          python3 watch_sim.py > sim.txt; cat sim.txt
+          W=$(tail -1 sim.txt); echo "W=$W" >> "$GITHUB_ENV"
+          xcrun simctl boot "$W" || true
+          xcrun simctl bootstatus "$W" -b | tail -2
+          wait $B
+      - name: Old and new version, one after the other
+        run: bash Perf/simulator.sh "$W" ${{ contains(github.event.head_commit.message, '[gpu]') && 'gpu' || '' }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: simulator
+          path: Flow/perf-out/sim
+
+  test-build:
+    runs-on: macos-15
+    timeout-minutes: 20
+    if: contains(github.event.head_commit.message, '[test build]')
+    defaults:
+      run:
+        working-directory: Flow
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode
+        run: |
+          XC=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          sudo xcode-select -s "$XC"
+      - name: Build the test version (orange sign, counts on the watch only)
+        run: |
+          set -eo pipefail
+          brew install -q xcodegen && xcodegen generate --quiet
+          xcodebuild -project SageFlow.xcodeproj -scheme SageFlow -configuration Release -destination 'generic/platform=iOS' -derivedDataPath build \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} FLOW_NAME="Flow TEST" SWIFT_ACTIVE_COMPILATION_CONDITIONS=FLOW_METER \
+            COMPILER_INDEX_STORE_ENABLE=NO DEBUG_INFORMATION_FORMAT=dwarf CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build | xcbeautify --quiet
+          APP=build/Build/Products/Release-iphoneos/SageFlow.app
+          WATCH="$APP/Watch/SageFlowWatch.app"
+          test -d "$WATCH"
+          python3 ../scripts/check_platform.py "$WATCH/SageFlowWatch"
+          codesign -f -s - --entitlements Watch/Flow.entitlements "$WATCH"
+          codesign -f -s - --entitlements iOS/Flow.entitlements "$APP"
+          mkdir -p out/Payload && cp -R "$APP" out/Payload/
+          (cd out && zip -qry Sage-Flow-TEST.ipa Payload)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Sage-Flow-TEST-${{ github.run_number }}
+          path: Flow/out/Sage-Flow-TEST.ipa

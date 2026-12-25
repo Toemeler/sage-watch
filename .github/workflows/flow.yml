@@ -4,8 +4,8 @@ name: Build Sage Flow
 # looks at the releases of this repository and must not find this app.
 on:
   push:
-    branches: [flow-face]
-    paths: ["Flow/**", ".github/workflows/flow.yml"]
+    branches: [flow-face, "claude/flow-perf-*"]
+    paths: ["Flow/**", "!Flow/Perf/**", ".github/workflows/flow.yml"]
   workflow_dispatch:
 
 permissions:
