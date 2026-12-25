@@ -5,10 +5,13 @@ Nothing here ends up in the normal app. The workflow `flow-perf.yml` runs on bra
 | What | How | What it says |
 |---|---|---|
 | Picture calculation | `bench.sh`: old and new sources as a Mac program, on the same machine | processor ms per frame and per step, and the difference of 56 pictures |
+| The same without a Mac | `bench_linux.sh`: on an ARM Linux machine, ready within a minute | the same pictures; the times are those of a server chip |
 | Running app | `simulator.sh`: 40 mm watch simulator; commit message with `[sim]` | processor ms per second, wake-ups, memory, display server; awake, always-on, Bearbeiten |
 | Real watch | the app "Flow TEST"; commit message with `[test build]` | processor share, frames per second, milliwatts if the chip reports them, battery per hour |
 
-The first two are Mac numbers. They show how much less there is to calculate, not how much battery the watch saves.
+The old version is always the commit in `BASE` (fd4cd57, the state of flow-face before the faster drawing).
+
+Only the last line is about the watch. The others show how much less there is to calculate, not how much battery the watch saves.
 
 ## On the watch
 
