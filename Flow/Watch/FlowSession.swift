@@ -14,8 +14,6 @@ final class FlowSession: NSObject, HKWorkoutSessionDelegate {
     private var allowed = false
     private var asked = false
     private var recovering = false
-    /// another app has taken over the workout: wait until this app comes to the front again
-    private var givenAway = false
 
     static func configuration() -> HKWorkoutConfiguration {
         let c = HKWorkoutConfiguration()
@@ -29,7 +27,6 @@ final class FlowSession: NSObject, HKWorkoutSessionDelegate {
         #if targetEnvironment(simulator)
         if UserDefaults.standard.bool(forKey: "flow.noWorkout") { return }
         #endif
-        givenAway = false
         guard HKHealthStore.isHealthDataAvailable() else { return }
         if watchdog == nil {
             let t = Timer(timeInterval: 5, repeats: true) { [weak self] _ in self?.keepAlive() }
@@ -64,7 +61,7 @@ final class FlowSession: NSObject, HKWorkoutSessionDelegate {
     }
 
     private func keepAlive() {
-        guard allowed, !recovering, !givenAway, session == nil else { return }
+        guard allowed, !recovering, session == nil else { return }
         do {
             let s = try HKWorkoutSession(healthStore: store, configuration: Self.configuration())
             adopt(s)
@@ -102,9 +99,8 @@ final class FlowSession: NSObject, HKWorkoutSessionDelegate {
     }
 
     func workoutSession(_ workoutSession: HKWorkoutSession, didFailWithError error: Error) {
-        let other = (error as? HKError)?.code == .errorAnotherWorkoutSessionStarted
+        // drop it; a new one starts within 5 s
         DispatchQueue.main.async {
-            if other { self.givenAway = true }
             guard self.session === workoutSession else { return }
             workoutSession.end()
             self.session = nil

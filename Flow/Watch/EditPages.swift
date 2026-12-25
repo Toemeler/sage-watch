@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// The three pages of the editor, in Apple's order.
 enum EditPage: Int, CaseIterable, Hashable {
@@ -117,7 +118,25 @@ struct EditOverlay: View {
         .allowsHitTesting(false)
     }
 
-    /// the titles stand 14 pt apart and move with the swipe
+    /// middle of each title when they stand in a row, 14 pt apart
+    private static let titleCentres: [CGFloat] = {
+        let font = UIFont.systemFont(ofSize: 14)
+        var x: CGFloat = 0
+        return EditPage.allCases.map { p in
+            let width = NSAttributedString(string: p.title, attributes: [.font: font]).size().width
+            defer { x += width + 14 }
+            return x + width / 2
+        }
+    }()
+
+    /// the point of that row which stands in the middle of the screen
+    private var titlePlace: CGFloat {
+        let c = Self.titleCentres
+        let i = min(c.count - 2, max(0, Int(place.rounded(.down))))
+        return c[i] + (c[i + 1] - c[i]) * (place - CGFloat(i))
+    }
+
+    /// the titles move with the swipe
     private var tabs: some View {
         ZStack {
             ForEach(EditPage.allCases, id: \.self) { p in
@@ -127,7 +146,7 @@ struct EditOverlay: View {
                     .foregroundStyle(.white.opacity(Double(max(0.2, 1 - 0.8 * min(1, abs(away))))))
                     .lineLimit(1)
                     .fixedSize()
-                    .offset(x: away * 104)
+                    .offset(x: Self.titleCentres[p.rawValue] - titlePlace)
             }
         }
         .position(x: 81, y: 7)
