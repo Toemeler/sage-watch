@@ -4,7 +4,7 @@ name: Sage Flow performance
 on:
   push:
     branches: ["claude/flow-perf-*"]
-    paths: ["Flow/Perf/**", "Flow/Shared/**", ".github/workflows/flow-perf.yml"]
+    paths: ["Flow/Perf/**", "Flow/Shared/**", "Flow/Watch/**", ".github/workflows/flow-perf.yml"]
   workflow_dispatch:
 
 permissions:
@@ -15,14 +15,60 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  probe:
+  picture:
     runs-on: macos-26
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Select Xcode
         run: |
           XC=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
           echo "Using $XC"; sudo xcode-select -s "$XC"
       - name: What the watch SDK and this Mac can do
         run: bash Flow/Perf/probe.sh
+      - name: Time and pictures of the picture calculation
+        run: |
+          python3 -m pip install -q --break-system-packages numpy || python3 -m pip install -q numpy
+          bash Flow/Perf/bench.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: picture
+          path: |
+            Flow/perf-out/*.md
+            Flow/perf-out/pictures-*
+
+  simulator:
+    runs-on: macos-26
+    timeout-minutes: 45
+    if: contains(github.event.head_commit.message, '[sim]')
+    defaults:
+      run:
+        working-directory: Flow
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Select Xcode
+        run: |
+          XC=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          sudo xcode-select -s "$XC"
+      - name: Start the watch simulator
+        run: |
+          brew install -q xcodegen
+          python3 watch_sim.py > sim.txt; cat sim.txt
+          W=$(tail -1 sim.txt); echo "W=$W" >> "$GITHUB_ENV"
+          xcrun simctl boot "$W" || true
+          xcrun simctl bootstatus "$W" -b | tail -2
+      - name: Before
+        run: bash Perf/simulator.sh "$W" before
+      - name: Now
+        if: always()
+        run: git diff --quiet e88c2d3cedb391c5dcf6d4177e36fcce04a81bcd HEAD -- Shared Watch/FlowDriver.swift || bash Perf/simulator.sh "$W" now
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: simulator
+          path: Flow/perf-out/sim-*
