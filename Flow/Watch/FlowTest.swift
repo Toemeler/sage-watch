@@ -12,6 +12,7 @@ struct TestSign: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            .overlay { if log.onGraphicsChip && !dimmed { FlowGPUFace() } }
             .overlay(alignment: .top) {
                 TimelineView(.everyMinute) { minute in
                     Text(dimmed ? "TEST" : log.line)
@@ -57,7 +58,9 @@ final class TestLog: ObservableObject {
     @Published private(set) var runs: [TestRun] = []
     @Published private(set) var awake = FlowMeter.Reading()
     @Published private(set) var dimmed = FlowMeter.Reading()
-    /// the one-minute test: first the moving face, then the frozen one
+    /// the picture comes from the graphics chip (experiment)
+    @Published private(set) var onGraphicsChip = UserDefaults.standard.bool(forKey: "flow.gpu")
+    /// the short test: the face as it is, then frozen, then drawn by the graphics chip
     @Published private(set) var quick: [FlowMeter.Reading] = []
     @Published private(set) var quickDone = 0
 
@@ -114,10 +117,8 @@ final class TestLog: ObservableObject {
     // MARK: one-minute test
 
     func startQuick() {
-        quick = [FlowMeter.Reading(), FlowMeter.Reading()]
-        phase = 0
-        settle = 5
-        FlowMeter.shared.frozen = false
+        quick = Array(repeating: FlowMeter.Reading(), count: 3)
+        begin(0)
     }
 
     private func quickStep(_ d: FlowMeter.Reading) {
@@ -127,11 +128,16 @@ final class TestLog: ObservableObject {
             return
         }
         quick[p] = quick[p] + d
-        guard quick[p].clock >= 25 else { return }
+        guard quick[p].clock >= 20 else { return }
+        begin(p < 2 ? p + 1 : nil)
+        if phase == nil { quickDone += 1 }
+    }
+
+    private func begin(_ p: Int?) {
+        phase = p
         settle = 5
-        phase = p == 0 ? 1 : nil
-        FlowMeter.shared.frozen = p == 0
-        if p == 1 { quickDone += 1 }
+        FlowMeter.shared.frozen = p == 1 || p == 2
+        onGraphicsChip = p == 2
     }
 
     // MARK: battery comparison
@@ -158,7 +164,7 @@ final class TestLog: ObservableObject {
     }
 
     private func apply(_ kind: TestRun.Kind?) {
-        FlowMeter.shared.frozen = kind == .still
+        FlowMeter.shared.frozen = kind == .still || onGraphicsChip
         FlowMeter.shared.withoutWorkout = kind == .apple
         if kind == .apple { FlowSession.shared.endForTest() } else { FlowSession.shared.start() }
     }
@@ -173,10 +179,11 @@ private struct TestPage: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 8) {
-                title("1-minute test")
-                if log.quick.count == 2, log.quickDone > 0 {
-                    values("Face moving", log.quick[0])
+                title("Short test (75 s)")
+                if log.quick.count == 3, log.quickDone > 0 {
+                    values("Face as it is", log.quick[0])
                     values("Light frozen", log.quick[1])
+                    values("Drawn by the graphics chip (try-out)", log.quick[2])
                 }
                 Button("Start (keep the screen on)") {
                     log.startQuick()

@@ -14,7 +14,7 @@ The first two are Mac numbers. They show how much less there is to calculate, no
 
 "Flow TEST" has the same id as Sage Flow, so it takes its place. It has an orange sign at the top. Everything it counts stays on the watch.
 
-**One minute test.** Tap the orange sign, then "Start". Keep the screen on for one minute (tap it when it dims). The numbers appear by themselves: once with the moving light, once with the light frozen. The difference is what the drawing costs.
+**Short test, 75 seconds.** Tap the orange sign, then "Start". Keep the screen on (tap it when it dims). The numbers appear by themselves: the face as it is, the light frozen, and a try-out where the graphics chip makes the picture. The first minus the second is what the drawing costs.
 
 **Battery comparison, two runs of at least 4 hours.** Same time of day, same brightness, both with Always On, no charging.
 

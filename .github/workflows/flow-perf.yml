@@ -45,7 +45,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        state: [awake, always-on, editing]
+        state: ${{ fromJSON(contains(github.event.head_commit.message, '[gpu]') && '["awake", "always-on", "editing", "graphics-chip"]' || '["awake", "always-on", "editing"]') }}
     defaults:
       run:
         working-directory: Flow

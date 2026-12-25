@@ -16,9 +16,10 @@ cp WatchUITests/PerfUITests.swift "$OLD/Flow/WatchUITests/"
 # the only change to the old version: the same always-on switch for the simulator
 cp Watch/FlowApp.swift "$OLD/Flow/Watch/FlowApp.swift"
 
+MORE=(); [ "$STATE" = graphics-chip ] && MORE=(SWIFT_ACTIVE_COMPILATION_CONDITIONS="DEBUG FLOW_METER")
 build() { # folder: both versions are built at the same time
   (cd "$1" && xcodegen generate --quiet && xcodebuild build-for-testing -project SageFlow.xcodeproj -scheme SageFlowWatch \
-    -destination "id=$W" -derivedDataPath build-perf $FLAGS | xcbeautify --quiet)
+    -destination "id=$W" -derivedDataPath build-perf $FLAGS "${MORE[@]}" | xcbeautify --quiet)
 }
 build "$OLD/Flow" > "$OUT/build-before.log" 2>&1 & A=$!
 build "$HERE" > "$OUT/build-now.log" 2>&1 & B=$!
@@ -47,6 +48,7 @@ run() { # label, folder
     local arguments=() seconds=25
     # one minute change is always inside 60 s
     [ "$STATE" = always-on ] && arguments=(-flow.alwaysOn YES) && seconds=60
+    [ "$STATE" = graphics-chip ] && [ "$1" = now ] && arguments=(-flow.gpu YES)
     local pid=$(xcrun simctl launch "$W" $ID -flow.noWorkout YES "${arguments[@]}" | awk '{print $NF}')
     sleep 8
     measure "$1" "$pid" $seconds
