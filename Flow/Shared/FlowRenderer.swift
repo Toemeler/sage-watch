@@ -152,23 +152,27 @@ final class FlowRenderer {
         let maxX = Float(w - 1), maxY = Float(h - 1)
         out.withUnsafeMutableBufferPointer { out in
             through.withUnsafeBufferPointer { through in
-                for k in 0..<glass.index.count {
-                    let fx = min(maxX, max(0, glass.x[k])), fy = min(maxY, max(0, glass.y[k]))
-                    let ix = min(w - 2, Int(fx)), iy = min(h - 2, Int(fy))
-                    let tx = fx - Float(ix), ty = fy - Float(iy)
-                    let j = iy * w + ix
-                    let a = through[j] + (through[j + 1] - through[j]) * tx
-                    let b = through[j + w] + (through[j + w + 1] - through[j + w]) * tx
-                    var c = (a + (b - a) * ty).clamped(lowerBound: zero, upperBound: white)
-                    let i = Int(glass.index[k])
-                    let cover = glass.cover[k]
-                    if cover < 1 {
+                for n in 0..<glass.index.count {
+                    var sum = zero, covered: Float = 0
+                    for k in Int(glass.first[n])..<Int(glass.first[n + 1]) {
+                        let fx = min(maxX, max(0, glass.x[k])), fy = min(maxY, max(0, glass.y[k]))
+                        let ix = min(w - 2, Int(fx)), iy = min(h - 2, Int(fy))
+                        let tx = fx - Float(ix), ty = fy - Float(iy)
+                        let j = iy * w + ix
+                        let a = through[j] + (through[j + 1] - through[j]) * tx
+                        let b = through[j + w] + (through[j + w + 1] - through[j + w]) * tx
+                        var c = (a + (b - a) * ty).clamped(lowerBound: zero, upperBound: white)
+                        c += (white - c) * glass.rim[k]
+                        sum += c * glass.cover[k]
+                        covered += glass.cover[k]
+                    }
+                    let i = Int(glass.index[n])
+                    if covered < 0.999 {
                         let under = out[i]
                         let q = SIMD4<Float>(Float(under & 255), Float((under >> 8) & 255), Float((under >> 16) & 255), 0)
-                        c = q + (c - q) * cover
+                        sum += q * (1 - covered)
                     }
-                    c += (white - c) * glass.rim[k]
-                    out[i] = Self.pack(c)
+                    out[i] = Self.pack(sum)
                 }
             }
         }

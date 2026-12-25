@@ -91,3 +91,43 @@ jobs:
         with:
           name: face
           path: Flow/face
+
+  watch:
+    runs-on: macos-26
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: Flow
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: |
+          XC=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          sudo xcode-select -s "$XC"
+
+      - name: Generate project
+        run: brew install -q xcodegen && xcodegen generate --quiet
+
+      - name: Hold, edit, swipe and turn the crown (40 mm watch simulator)
+        run: |
+          set -o pipefail
+          python3 watch_sim.py > sim.txt; cat sim.txt
+          W=$(tail -1 sim.txt)
+          xcrun simctl boot "$W" || true
+          xcrun simctl bootstatus "$W" -b | tail -2
+          xcodebuild test -project SageFlow.xcodeproj -scheme SageFlowWatch -destination "id=$W" \
+            -derivedDataPath build-watch -resultBundlePath watch.xcresult $FAST_FLAGS | xcbeautify
+
+      - name: Collect screenshots
+        if: always()
+        run: |
+          mkdir -p shots
+          xcrun xcresulttool export attachments --path watch.xcresult --output-path shots || true
+          ls shots | head -40
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: watch
+          path: Flow/shots

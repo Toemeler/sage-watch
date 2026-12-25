@@ -80,7 +80,25 @@ targets:
         TEST_HOST: $(BUILT_PRODUCTS_DIR)/SageFlow.app/SageFlow
         BUNDLE_LOADER: $(TEST_HOST)
         GENERATE_INFOPLIST_FILE: YES
+  FlowWatchUITests:
+    type: bundle.ui-testing
+    platform: watchOS
+    sources:
+      - path: WatchUITests
+    dependencies:
+      - target: SageFlowWatch
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.sage.flow.watchkitapp.uitests
+        TEST_TARGET_NAME: SageFlowWatch
+        GENERATE_INFOPLIST_FILE: YES
 schemes:
+  SageFlowWatch:
+    build:
+      targets:
+        SageFlowWatch: all
+    test:
+      targets: [FlowWatchUITests]
   SageFlow:
     build:
       targets:

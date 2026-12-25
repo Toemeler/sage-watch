@@ -42,7 +42,8 @@ final class FlowTests: XCTestCase {
                         // only where the lens is strong; the middle of a thin stroke has a real seam
                         let reach: Float = style == .one ? -6 : -4
                         guard f.d[i] < 0, f.d[i] > reach, f.d[i - 1] < 0, f.d[i - 1] > reach else { continue }
-                        let dot = f.nx[i] * f.nx[i - 1] + f.ny[i] * f.ny[i - 1]
+                        let size = length(V2(f.nx[i], f.ny[i])) * length(V2(f.nx[i - 1], f.ny[i - 1]))
+                        let dot = (f.nx[i] * f.nx[i - 1] + f.ny[i] * f.ny[i - 1]) / max(size, 1e-6)
                         jumps.append(acos(min(1, max(-1, dot))) * 180 / .pi)
                     }
                 }
@@ -52,6 +53,28 @@ final class FlowTests: XCTestCase {
                 print("FLOW jump \(h):\(m) \(style.name) p98 \(p98)")
                 XCTAssertLessThan(p98, 9, "\(h):\(m) \(style.name)")
             }
+        }
+    }
+
+    /// a digit made of several strokes is one piece of glass: its depth is the way to the common outline
+    func testNoSeamsInsideDigits() {
+        let w = FlowField.width, h = FlowField.height
+        for (hour, minute) in [(14, 47), (23, 56), (18, 9)] {
+            let f = FlowField(hour: hour, minute: minute, style: .two)
+            var worst: Float = 0
+            for y in stride(from: 20, to: h - 20, by: 3) {
+                for x in stride(from: 1, to: w - 1, by: 3) where f.d[y * w + x] < -1 {
+                    var near: Float = 99
+                    for v in max(0, y - 24)...min(h - 1, y + 24) {
+                        for u in max(0, x - 24)...min(w - 1, x + 24) where f.d[v * w + u] >= 0 {
+                            near = min(near, length(V2(Float(u - x), Float(v - y))) / 2)
+                        }
+                    }
+                    worst = max(worst, abs(near + f.d[y * w + x]))
+                }
+            }
+            print("FLOW depth \(hour):\(minute) worst \(worst)")
+            XCTAssertLessThan(worst, 0.8, "\(hour):\(minute)")
         }
     }
 

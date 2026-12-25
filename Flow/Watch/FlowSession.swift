@@ -26,6 +26,9 @@ final class FlowSession: NSObject, HKWorkoutSessionDelegate {
 
     /// the app is in front
     func start() {
+        #if targetEnvironment(simulator)
+        if UserDefaults.standard.bool(forKey: "flow.noWorkout") { return }
+        #endif
         givenAway = false
         guard HKHealthStore.isHealthDataAvailable() else { return }
         if watchdog == nil {

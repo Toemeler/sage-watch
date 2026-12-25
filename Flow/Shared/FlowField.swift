@@ -25,6 +25,7 @@ final class FlowField: @unchecked Sendable {
         self.style = style
         single = minute == 0
         for piece in FlowLayout.pieces(hour: hour, minute: minute, style: style) { add(piece) }
+        soften()
     }
 
     deinit {
@@ -76,7 +77,7 @@ final class FlowField: @unchecked Sendable {
                 hi = V2(max(hi.x, p.hi.x + s.radius), max(hi.y, p.hi.y + s.radius))
             }
             let radii = strokes.map(\.radius)
-            fill(from: lo, to: hi) { p in
+            melt(from: lo, to: hi) { p in
                 var out = Hit(d: Self.far, n: V2(0, 0))
                 for k in 0..<paths.count {
                     let h = paths[k].nearest(p)
@@ -92,13 +93,120 @@ final class FlowField: @unchecked Sendable {
                         out = Hit(d: e, n: n)
                         continue
                     }
-                    // strokes melt together over 2 pt
+                    // strokes melt together over 2 pt; where one simply continues the other nothing swells
                     let m = max(0, min(1, 0.5 + 0.5 * (e - out.d) / 2))
+                    let bend = min(1, max(0, 1 - (n.x * out.n.x + n.y * out.n.y)))
                     let mixed = n * (1 - m) + out.n * m
-                    out = Hit(d: e * (1 - m) + out.d * m - 2 * m * (1 - m), n: mixed / max(length(mixed), 1e-5))
+                    out = Hit(d: e * (1 - m) + out.d * m - 2 * m * (1 - m) * bend, n: mixed / max(length(mixed), 1e-5))
                 }
                 return out
             }
+        }
+    }
+
+    /// Strokes that cross are one piece of glass: find the common outline first, then measure from that outline.
+    private func melt(from lo: V2, to hi: V2, _ measure: (V2) -> Hit) {
+        let x0 = max(0, Int((lo.x - 2) * 2)), x1 = min(Self.width - 1, Int((hi.x + 2) * 2))
+        let y0 = max(0, Int((lo.y - 2) * 2)), y1 = min(Self.height - 1, Int((hi.y + 2) * 2))
+        guard x0 < x1, y0 < y1 else { return }
+        let w = x1 - x0 + 1, h = y1 - y0 + 1
+        func place(_ x: Int, _ y: Int) -> V2 { V2((Float(x0 + x) + 0.5) / 2, (Float(y0 + y) + 0.5) / 2) }
+        var rough = [Float](repeating: 0, count: w * h)
+        for y in 0..<h {
+            for x in 0..<w { rough[y * w + x] = measure(place(x, y)).d }
+        }
+
+        /// where the outline crosses the line between two neighbouring pixels
+        func crossing(_ p: V2, _ dp: Float, _ q: V2, _ dq: Float) -> (V2, V2) {
+            var a = p, da = dp, b = q, db = dq
+            var at = p, hit = Hit(d: dp, n: V2(0, 0))
+            for _ in 0..<4 {
+                let t = min(0.98, max(0.02, da / (da - db)))
+                at = a + (b - a) * t
+                hit = measure(at)
+                if abs(hit.d) < 0.002 { break }
+                if (hit.d < 0) == (da < 0) { a = at; da = hit.d } else { b = at; db = hit.d }
+            }
+            return (at, hit.n)
+        }
+        // each crossing belongs to two cells: both must use the very same point
+        var across: [Int: (V2, V2)] = [:]
+        func edge(_ i: Int, _ j: Int) -> (V2, V2) {
+            let key = i * 2 + (j == i + 1 ? 0 : 1)
+            if let known = across[key] { return known }
+            let found = crossing(place(i % w, i / w), rough[i], place(j % w, j / w), rough[j])
+            across[key] = found
+            return found
+        }
+        var from: [(V2, V2)] = [], to: [(V2, V2)] = []
+        for y in 0..<(h - 1) {
+            for x in 0..<(w - 1) {
+                let i = y * w + x
+                let inside = [rough[i] < 0, rough[i + 1] < 0, rough[i + w + 1] < 0, rough[i + w] < 0]
+                var ends: [(V2, V2)] = []
+                if inside[0] != inside[1] { ends.append(edge(i, i + 1)) }
+                if inside[1] != inside[2] { ends.append(edge(i + 1, i + 1 + w)) }
+                if inside[2] != inside[3] { ends.append(edge(i + w, i + w + 1)) }
+                if inside[3] != inside[0] { ends.append(edge(i, i + w)) }
+                var k = 0
+                while k + 1 < ends.count {
+                    from.append(ends[k])
+                    to.append(ends[k + 1])
+                    k += 2
+                }
+            }
+        }
+        guard !from.isEmpty else { return }
+        let outline = FlowPath(from: from, to: to)
+        for y in 0..<h {
+            for x in 0..<w {
+                let hit = outline.nearest(place(x, y))
+                let e = rough[y * w + x] < 0 ? -hit.distance : hit.distance
+                let i = (y0 + y) * Self.width + x0 + x
+                if e < d[i] {
+                    d[i] = e
+                    nx[i] = hit.side.x
+                    ny[i] = hit.side.y
+                }
+            }
+        }
+    }
+
+    /// Along the middle of a piece the direction flips from one side to the other. Averaging a few pixels lets
+    /// the bending fade to nothing there instead of jumping.
+    private func soften() {
+        let w = Self.width, h = Self.height
+        let weights: [Float] = [1, 4, 6, 4, 1]
+        var ax = [Float](repeating: 0, count: w * h), ay = ax
+        func pass(_ step: Int, _ sx: UnsafePointer<Float>, _ sy: UnsafePointer<Float>, _ tx: inout [Float], _ ty: inout [Float]) {
+            for y in 2..<(h - 2) {
+                for x in 2..<(w - 2) {
+                    let i = y * w + x
+                    if d[i] > 1.6 { continue }
+                    var a: Float = 0, b: Float = 0, sum: Float = 0
+                    for k in -2...2 {
+                        let j = i + k * step
+                        if d[j] > 1.6 { continue }
+                        let weight = weights[k + 2]
+                        a += sx[j] * weight
+                        b += sy[j] * weight
+                        sum += weight
+                    }
+                    tx[i] = a / sum
+                    ty[i] = b / sum
+                }
+            }
+        }
+        pass(1, nx, ny, &ax, &ay)
+        var bx = ax, by = ay
+        ax.withUnsafeBufferPointer { px in
+            ay.withUnsafeBufferPointer { py in
+                pass(w, px.baseAddress!, py.baseAddress!, &bx, &by)
+            }
+        }
+        for i in 0..<(w * h) where d[i] <= 1.6 {
+            nx[i] = bx[i]
+            ny[i] = by[i]
         }
     }
 }
@@ -160,6 +268,22 @@ private struct FlowPath {
         self.hi = hi
     }
 
+    /// loose pieces of an outline; every end has its point and the direction to the outside
+    init(from: [(V2, V2)], to: [(V2, V2)]) {
+        a = from.map { $0.0 }
+        ab = zip(from, to).map { $1.0 - $0.0 }
+        inverse = zip(from, to).map { pair -> Float in
+            let s = pair.1.0 - pair.0.0
+            return 1 / max(s.x * s.x + s.y * s.y, 1e-9)
+        }
+        sideA = from.map { $0.1 }
+        sideB = to.map { $0.1 }
+        closed = true
+        outward = 1
+        lo = V2(0, 0)
+        hi = V2(0, 0)
+    }
+
     @inline(__always) func nearest(_ p: V2) -> Hit {
         var best = Float.greatestFiniteMagnitude, index = 0, along: Float = 0
         let n = a.count
@@ -197,8 +321,10 @@ struct FlowGlass {
         var thinner: Float = 0
     }
 
+    /// the pixels, and where the samples of each one start
     private(set) var index: [Int32] = []
-    /// position in the half-size picture
+    private(set) var first: [Int32] = []
+    /// per sample: position in the half-size picture, how much of the pixel it covers, how bright the rim is
     private(set) var x: [Float] = []
     private(set) var y: [Float] = []
     private(set) var cover: [Float] = []
@@ -210,6 +336,7 @@ struct FlowGlass {
 
     mutating func build(_ field: FlowField, _ setup: Setup) {
         index.removeAll(keepingCapacity: true)
+        first.removeAll(keepingCapacity: true)
         x.removeAll(keepingCapacity: true)
         y.removeAll(keepingCapacity: true)
         cover.removeAll(keepingCapacity: true)
@@ -243,27 +370,38 @@ struct FlowGlass {
                     d = field.d[i] * a + field.d[i + 1] * b + field.d[i + w] * c + field.d[i + w + 1] * e
                     nx = field.nx[i] * a + field.nx[i + 1] * b + field.nx[i + w] * c + field.nx[i + w + 1] * e
                     ny = field.ny[i] * a + field.ny[i + 1] * b + field.ny[i + w] * c + field.ny[i + w + 1] * e
-                    let l = max((nx * nx + ny * ny).squareRoot(), 1e-5)
-                    nx /= l
-                    ny /= l
                     d *= s
                 }
                 d += setup.thinner
-                let inside = min(1, max(0, 0.5 - d / 0.5))
-                if inside <= 0 { continue }
-                let depth = -d
-                let t = min(1, max(0, depth / Self.lensDepth))
-                let shift = lens * (1 - (t * (2 - t)).squareRoot())
-                let sx = (Float(px) + 0.5) / 2 - shift * nx, sy = (Float(py) + 0.5) / 2 - shift * ny
-                let edge = min(1, max(0, depth / 0.5 + 0.5)) * min(1, max(0, (setup.rim - depth) / 0.5 + 0.5))
+                let l = max((nx * nx + ny * ny).squareRoot(), 1e-5)
+                let ux = nx / l, uy = ny / l
+                // half the pixel's size in the direction of the edge
+                let reach = 0.25 * (abs(ux) + abs(uy))
+                if d >= reach { continue }
                 // light from straight above, and the same light from below
-                let lit = min(1, max(0, (abs(ny) - Self.spread) / (1 - Self.spread)))
-                index.append(Int32(py * w + px))
-                x.append(sx - 0.5)
-                y.append(sy - 0.5)
-                cover.append(inside)
-                rim.append(edge * lit)
+                let lit = min(1, max(0, (abs(uy) - Self.spread) / (1 - Self.spread)))
+                // one pixel at the edge looks at a wide strip of the background: several samples, or it sparkles
+                let count = d > -1.25 ? 6 : (d > -3.5 ? 3 : 1)
+                let width = 2 * reach / Float(count)
+                let started = x.count
+                for k in 0..<count {
+                    let o = (Float(k) + 0.5) * width - reach
+                    let depth = -(d + o)
+                    let inside = min(1, max(0, 0.5 + depth / width))
+                    if inside <= 0 { continue }
+                    let t = min(1, max(0, depth / Self.lensDepth))
+                    let shift = lens * (1 - (t * (2 - t)).squareRoot())
+                    x.append((Float(px) + 0.5) / 2 + ux * o - shift * nx - 0.5)
+                    y.append((Float(py) + 0.5) / 2 + uy * o - shift * ny - 0.5)
+                    cover.append(inside / Float(count))
+                    rim.append(lit * min(1, max(0, (setup.rim - depth) / width + 0.5)))
+                }
+                if x.count > started {
+                    index.append(Int32(py * w + px))
+                    first.append(Int32(started))
+                }
             }
         }
+        first.append(Int32(x.count))
     }
 }
