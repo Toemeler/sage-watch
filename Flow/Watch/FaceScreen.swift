@@ -14,7 +14,7 @@ struct FaceScreen: View {
     @State private var shrink: CGFloat = 0
     /// 0 = library, 1 = editing
     @State private var edit: CGFloat = 0
-    /// the page that has come to rest, and how far the pages are moved (0 = first page, 1 = second)
+    /// the page whose options the crown moves, and how far the pages are moved (0 = first page, 1 = second)
     @State private var page: EditPage = .style
     @State private var place: CGFloat = 0
     @State private var over: Double = 0
@@ -60,7 +60,7 @@ struct FaceScreen: View {
                     .opacity(Double(edit))
                 CrownScroller(count: page.count, start: page.position(in: driver.look), turned: turned, rested: rested)
                     .id(page)
-                PageScroller(moved: swiped, rested: landed)
+                PageSwiper(moved: swiped, chosen: chosen, rested: landed)
             }
         }
         .frame(width: 162, height: 197)
@@ -81,13 +81,7 @@ struct FaceScreen: View {
     private var face: some View {
         let size = librarySize
         let lift = -7 * shrink * (1 - edit)
-        return Group {
-            if let image = driver.image {
-                Image(decorative: image, scale: 2)
-            } else {
-                Color.black
-            }
-        }
+        return FlowPicture(screen: driver.screen)
         .frame(width: 162, height: 197)
         .clipShape(RoundedRectangle(cornerRadius: stage == .face ? 0 : 37 - 9 / size, style: .continuous))
         .scaleEffect(breathing ? 0.94 : 1)
@@ -193,13 +187,16 @@ struct FaceScreen: View {
         if abs(now - now.rounded()) > 0.01 { breathing = false }
     }
 
+    /// from now on the crown moves the options of this page
+    private func chosen(_ next: EditPage) {
+        guard stage == .editing, next != page else { return }
+        settle()
+        over = 0
+        page = next
+    }
+
     private func landed() {
         guard stage == .editing else { return }
-        let next = EditPage(rawValue: min(2, max(0, Int(place.rounded())))) ?? page
-        if next != page {
-            settle()
-            page = next
-        }
         if edit == 1 { breathing = true }
     }
 

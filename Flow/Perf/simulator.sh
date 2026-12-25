@@ -63,6 +63,10 @@ editor() { # label, number
 }
 
 printf "| state, version | processor ms per s | app code | system | wake-ups per s | from deep idle | memory MB |\n|---|---|---|---|---|---|---|\n" > "$OUT/states.md"
+# The simulated iPhone lacks the iPhone half of the app and has the watch delete ours after about five minutes (see flow.yml).
+# The meter counts only the app and the display server, so this loop is not in the numbers.
+(while sleep 1; do pkill -9 -x appconduitd; done) > /dev/null 2>&1 &
+trap "kill $! 2> /dev/null" EXIT
 launch warm-up now 3
 for n in 1 2; do
   for v in $VERSIONS; do launch awake-$n $v 20; done

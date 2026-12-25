@@ -241,25 +241,54 @@ private struct ColorColumn: View {
     }
 }
 
-/// The swipe between the pages: the system's own paging, invisible. Only its position is used.
-struct PageScroller: View {
+/// The swipe between the pages: the system's own page view, invisible. It says where the pages are and which one is chosen.
+/// Not a second scroll view: watchOS would give it the crown, and the crown must move the options.
+struct PageSwiper: View {
+    /// where the pages are while they move: 0 = first page, 1 = second
     let moved: (CGFloat) -> Void
+    /// the system has decided on another page
+    let chosen: (EditPage) -> Void
+    /// the pages stand still
     let rested: () -> Void
 
+    @State private var page = EditPage.style
+    @State private var last: CGFloat = 0
+    @State private var steps = 0
+    @State private var onTheWay = false
+
+    private struct Stop: Hashable {
+        var page: EditPage
+        var steps: Int
+    }
+
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 0) {
-                ForEach(EditPage.allCases, id: \.self) { _ in
-                    Color.clear
-                        .frame(width: EditOverlay.pageWidth, height: 197)
-                        .contentShape(Rectangle())
-                }
+        TabView(selection: $page) {
+            ForEach(EditPage.allCases, id: \.self) { p in
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("pages")).minX } action: { x in
+                        // a page far outside may be parked anywhere
+                        guard abs(x) <= EditOverlay.pageWidth + 1 else { return }
+                        last = CGFloat(p.rawValue) - x / EditOverlay.pageWidth
+                        steps += 1
+                        if abs(last - last.rounded()) > 0.01 { onTheWay = true }
+                        moved(last)
+                    }
+                    .tag(p)
             }
         }
-        .scrollTargetBehavior(.paging)
-        .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.x / EditOverlay.pageWidth } action: { _, now in moved(now) }
-        .onScrollPhaseChange { _, phase in if phase == .idle { rested() } }
+        .tabViewStyle(.page(indexDisplayMode: .never))
+        .coordinateSpace(.named("pages"))
         .frame(width: EditOverlay.pageWidth, height: 197)
+        .onChange(of: page) { _, now in chosen(now) }
+        .task(id: Stop(page: page, steps: steps)) {
+            // no movement for a moment, and not held by a finger between two pages
+            try? await Task.sleep(for: .milliseconds(100))
+            guard !Task.isCancelled, onTheWay, abs(last - CGFloat(page.rawValue)) < 0.03 else { return }
+            onTheWay = false
+            moved(CGFloat(page.rawValue))
+            rested()
+        }
     }
 }
 

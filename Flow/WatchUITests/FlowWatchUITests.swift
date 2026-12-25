@@ -66,9 +66,24 @@ final class FlowWatchUITests: XCTestCase {
 
     }
 
-    /// how far the crown has to turn from one colour to the next
-    func testCrownTravel() {
-        app.launchArguments = ["-flow.noWorkout", "YES"]
+    /// everything the editor shows, read at one single moment: the title in the middle and the three options
+    private func editor() -> (page: String, options: [String]) {
+        guard let all = try? app.snapshot() else { return ("app gone", []) }
+        var texts: [(label: String, x: CGFloat)] = []
+        func walk(_ e: XCUIElementSnapshot) {
+            if e.elementType == .staticText { texts.append((e.label, e.frame.midX)) }
+            e.children.forEach(walk)
+        }
+        walk(all)
+        let titles = ["SCHRIFTART", "HINTERGRUND", "FARBE"]
+        let page = texts.first { titles.contains($0.label) && abs($0.x - 81) < 12 }?.label ?? "between"
+        return (page, texts.map(\.label).filter { !(titles + ["Flow", "Bearbeiten"]).contains($0) })
+    }
+
+    /// the crown always moves the options of the page in the middle, never the pages
+    func testCrownOnEveryPage() {
+        continueAfterFailure = true
+        app.launchArguments = ["-flow.noWorkout", "YES", "-flow.style", "0", "-flow.background", "NO", "-flow.color", "jetblack"]
         app.launch()
         sleep(2)
         app.press(forDuration: 1.2)
@@ -76,23 +91,43 @@ final class FlowWatchUITests: XCTestCase {
         XCTAssertTrue(edit.waitForExistence(timeout: 5))
         edit.tap()
         XCTAssertTrue(text("SCHRIFTART"))
-        app.swipeLeft()
-        sleep(1)
-        app.swipeLeft()
-        sleep(1)
+        sleep(2)
         var seen: [String] = []
-        for step in [0.2, 0.5, 0.5, 1.0] {
-            XCUIDevice.shared.rotateDigitalCrown(delta: step)
+        func expect(_ what: String, _ page: String, _ options: [String], line: UInt = #line) {
             sleep(1)
-            seen.append("\(step): " + app.staticTexts.allElementsBoundByIndex.map(\.label).joined(separator: "|"))
+            let now = editor()
+            seen.append("\(what): \(now.page) \(now.options.joined(separator: "|"))")
+            XCTAssertEqual(now.page, page, what, line: line)
+            XCTAssertEqual(now.options, options, what, line: line)
         }
+        func turn(_ delta: CGFloat) { XCUIDevice.shared.rotateDigitalCrown(delta: delta) }
+        expect("open", "SCHRIFTART", ["I", "EIN", "DIAMANTSCHWARZ"])
+        turn(0.5); expect("turn", "SCHRIFTART", ["II", "EIN", "DIAMANTSCHWARZ"])
+        turn(-0.5); expect("turn back", "SCHRIFTART", ["I", "EIN", "DIAMANTSCHWARZ"])
+        app.swipeLeft(); expect("swipe", "HINTERGRUND", ["I", "EIN", "DIAMANTSCHWARZ"])
+        turn(0.5); expect("turn", "HINTERGRUND", ["I", "AUS", "DIAMANTSCHWARZ"])
+        turn(-0.5); expect("turn back", "HINTERGRUND", ["I", "EIN", "DIAMANTSCHWARZ"])
+        app.swipeLeft(); expect("swipe", "FARBE", ["I", "EIN", "DIAMANTSCHWARZ"])
+        turn(0.5); expect("turn", "FARBE", ["I", "EIN", "I"])
+        turn(0.5); expect("turn on", "FARBE", ["I", "EIN", "II"])
+        shot("12-two-colours-on")
+        app.swipeRight(); expect("swipe back", "HINTERGRUND", ["I", "EIN", "II"])
+        turn(0.5); expect("turn", "HINTERGRUND", ["I", "AUS", "II"])
         let note = XCTAttachment(string: seen.joined(separator: "\n"))
         note.name = "crown"
         note.lifetime = .keepAlways
         add(note)
-        print("FLOW crown " + seen.joined(separator: " ; "))
-        shot("12-far-down")
-        XCTAssertFalse(app.staticTexts["DIAMANTSCHWARZ"].exists)
+        leaveEditor()
+    }
+
+    /// In the editor the face breathes without end, and the next test would wait a minute for it to stop.
+    private func leaveEditor() {
+        app.press(forDuration: 1.2)
+        XCTAssertTrue(app.buttons["Bearbeiten"].waitForExistence(timeout: 5), "holding leaves the editor")
+        sleep(1)
+        app.tap()
+        sleep(1)
+        XCTAssertFalse(app.buttons["Bearbeiten"].exists, "a tap goes back to the face")
     }
 
     /// what was chosen is still there after a restart
@@ -107,5 +142,6 @@ final class FlowWatchUITests: XCTestCase {
         edit.tap()
         XCTAssertTrue(text("II"), "the saved style is selected")
         XCTAssertTrue(text("III"), "the saved colour is selected")
+        leaveEditor()
     }
 }

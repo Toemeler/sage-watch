@@ -87,7 +87,7 @@ final class FlowTests: XCTestCase {
 
     // MARK: glass
 
-    /// FlowCore.c draws the glass, FlowGlass.swift describes it: after a change in one of them the other has to follow
+    /// memory of pictures that nobody shows any more is given back
     func testPicturesGiveMemoryBack() throws {
         let light = FlowLight(), renderer = FlowRenderer(), field = FlowField(hour: 10, minute: 9, style: .one)
         let setup = FlowGlass.Setup(rows: V2(1, 1), rim: 1.5)
@@ -103,6 +103,7 @@ final class FlowTests: XCTestCase {
         XCTAssertLessThanOrEqual(renderer.pageCount, 4)
     }
 
+    /// FlowCore.c draws the glass, FlowGlass.swift describes it: after a change in one of them the other has to follow
     func testQuickPicture() {
         let light = FlowLight()
         for _ in 0..<200 { light.step() }

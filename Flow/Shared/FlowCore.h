@@ -63,6 +63,11 @@ void flow_painter_levels(FlowPainter *_Nonnull painter);
 /// the digits, over the background in `out`; `ink`: how solid they are (0...1)
 void flow_painter_digits(FlowPainter *_Nonnull painter, float ink, uint32_t *_Nonnull out);
 
+/// The nearest of `n` short straight pieces to (x, y). `start` and `way` hold x and y alternating, `inverse` is
+/// 1 / length^2 of each piece. Returns the number of the piece, how far along it (0...1) and the squared distance.
+int flow_nearest(const float *_Nonnull start, const float *_Nonnull way, const float *_Nonnull inverse, int n,
+                 float x, float y, float *_Nonnull along, float *_Nonnull squared);
+
 #ifdef __cplusplus
 }
 #endif

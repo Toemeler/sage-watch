@@ -116,6 +116,10 @@ jobs:
           W=$(tail -1 sim.txt)
           xcrun simctl boot "$W" || true
           xcrun simctl bootstatus "$W" -b | tail -2
+          # The simulated iPhone lacks the iPhone half of the app. After a few minutes it therefore orders the watch to delete
+          # ours, in the middle of a test. The service that passes this on is ended whenever it appears.
+          (while sleep 1; do pkill -9 -x appconduitd || true; done) > /dev/null 2>&1 &
+          trap "kill $! 2> /dev/null || true" EXIT
           xcodebuild test -project SageFlow.xcodeproj -scheme SageFlowWatch -destination "id=$W" \
             -derivedDataPath build-watch -resultBundlePath watch.xcresult -retry-tests-on-failure -test-iterations 2 $FAST_FLAGS | xcbeautify
 
@@ -124,7 +128,12 @@ jobs:
         run: |
           mkdir -p shots
           xcrun xcresulttool export attachments --path watch.xcresult --output-path shots || true
-          ls shots | head -40
+          # why did the app end, if it did
+          cp ~/Library/Logs/DiagnosticReports/*Sage* shots/ 2>/dev/null || true
+          perl -e 'alarm 120; exec @ARGV' xcrun simctl spawn "$(tail -1 sim.txt)" log show --last 25m --style compact \
+            --predicate 'eventMessage CONTAINS "dev.sage.flow" OR (process == "SageFlowWatch" AND messageType >= 16)' 2>/dev/null \
+            | grep -iE "terminat|crash|kill|jetsam|watchdog|install|exited|unregister|fault" | tee >(grep -iE "uninstall|TransactionLog|exited with|reason 8|crash" | cut -c1-400 | tail -300 > shots/why-short.txt) | tail -400 > shots/why.txt || true
+          ls shots | head -40; wc -l shots/why*.txt
 
       - uses: actions/upload-artifact@v4
         if: always()
