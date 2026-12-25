@@ -241,14 +241,25 @@ private struct ColorColumn: View {
     }
 }
 
-/// The swipe between the pages: the system's own page view, invisible. Only its position is used.
+/// The swipe between the pages: the system's own page view, invisible. It says where the pages are and which one is chosen.
 /// Not a second scroll view: watchOS would give it the crown, and the crown must move the options.
 struct PageSwiper: View {
+    /// where the pages are while they move: 0 = first page, 1 = second
     let moved: (CGFloat) -> Void
+    /// the system has decided on another page
+    let chosen: (EditPage) -> Void
+    /// the pages stand still
     let rested: () -> Void
 
     @State private var page = EditPage.style
+    @State private var last: CGFloat = 0
+    @State private var steps = 0
     @State private var onTheWay = false
+
+    private struct Stop: Hashable {
+        var page: EditPage
+        var steps: Int
+    }
 
     var body: some View {
         TabView(selection: $page) {
@@ -256,8 +267,12 @@ struct PageSwiper: View {
                 Color.clear
                     .contentShape(Rectangle())
                     .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("pages")).minX } action: { x in
-                        // only a page that is at least partly visible knows where the pages are
-                        if abs(x) < EditOverlay.pageWidth { place(CGFloat(p.rawValue) - x / EditOverlay.pageWidth) }
+                        // a page far outside may be parked anywhere
+                        guard abs(x) <= EditOverlay.pageWidth + 1 else { return }
+                        last = CGFloat(p.rawValue) - x / EditOverlay.pageWidth
+                        steps += 1
+                        if abs(last - last.rounded()) > 0.01 { onTheWay = true }
+                        moved(last)
                     }
                     .tag(p)
             }
@@ -265,15 +280,13 @@ struct PageSwiper: View {
         .tabViewStyle(.page(indexDisplayMode: .never))
         .coordinateSpace(.named("pages"))
         .frame(width: EditOverlay.pageWidth, height: 197)
-    }
-
-    private func place(_ now: CGFloat) {
-        moved(now)
-        if abs(now - now.rounded()) > 0.005 {
-            onTheWay = true
-        } else if onTheWay {
+        .onChange(of: page) { _, now in chosen(now) }
+        .task(id: Stop(page: page, steps: steps)) {
+            // no movement for a moment, and not held by a finger between two pages
+            try? await Task.sleep(for: .milliseconds(100))
+            guard !Task.isCancelled, onTheWay, abs(last - CGFloat(page.rawValue)) < 0.03 else { return }
             onTheWay = false
-            moved(now.rounded())
+            moved(CGFloat(page.rawValue))
             rested()
         }
     }

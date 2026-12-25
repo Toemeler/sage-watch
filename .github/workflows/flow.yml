@@ -128,8 +128,8 @@ jobs:
           cp ~/Library/Logs/DiagnosticReports/*Sage* shots/ 2>/dev/null || true
           perl -e 'alarm 120; exec @ARGV' xcrun simctl spawn "$(tail -1 sim.txt)" log show --last 25m --style compact \
             --predicate 'eventMessage CONTAINS "dev.sage.flow" OR (process == "SageFlowWatch" AND messageType >= 16)' 2>/dev/null \
-            | grep -iE "terminat|crash|kill|jetsam|watchdog|install|exited|unregister|fault" | tail -400 > shots/why.txt || true
-          ls shots | head -40; wc -l shots/why.txt
+            | grep -iE "terminat|crash|kill|jetsam|watchdog|install|exited|unregister|fault" | tee >(grep -iE "uninstall|TransactionLog|exited with|reason 8|crash" | cut -c1-400 | tail -300 > shots/why-short.txt) | tail -400 > shots/why.txt || true
+          ls shots | head -40; wc -l shots/why*.txt
 
       - uses: actions/upload-artifact@v4
         if: always()
