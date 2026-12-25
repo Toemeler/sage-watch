@@ -14,7 +14,11 @@ final class FlowEngine: @unchecked Sendable {
     private var look = FlowLook()
     private var wrist: (() -> V2)?
     private var wokeAt: Double?
+    /// always-on; `sleptAt` is set during the way there
     private var asleep = false
+    private var sleptAt: Double?
+    /// while the look is being changed the light stands still, like Apple's
+    private var editing = false
     private var warm = false
     private var clock: (second: Double, now: FlowTime, soon: FlowTime)?
 
@@ -28,15 +32,17 @@ final class FlowEngine: @unchecked Sendable {
     func set(look: FlowLook) { queue.async { self.look = look } }
     /// asked once per picture, on the queue of the engine: how the wrist pushes the light
     func set(wrist: (() -> V2)?) { queue.async { self.wrist = wrist } }
+    func set(editing: Bool) { queue.async { self.editing = editing } }
 
     /// awake: the light moves
     func run() {
         queue.async {
-            guard self.timer == nil else { return }
             if self.asleep {
                 self.asleep = false
+                self.sleptAt = nil
                 self.wokeAt = Self.now
             }
+            guard self.timer == nil else { return }
             self.warmUp()
             let t = DispatchSource.makeTimerSource(queue: self.queue)
             t.schedule(deadline: .now(), repeating: 1.0 / 30, leeway: .milliseconds(3))
@@ -46,23 +52,32 @@ final class FlowEngine: @unchecked Sendable {
         }
     }
 
+    private func stop() {
+        timer?.cancel()
+        timer = nil
+        sleptAt = nil
+    }
+
     /// the app is not visible: no work at all
-    func pause() {
+    func pause() { queue.async { self.stop() } }
+
+    /// always-on: the light comes to rest within a second, then one still picture per minute
+    func still(at date: Date) {
         queue.async {
-            self.timer?.cancel()
-            self.timer = nil
+            self.warmUp()
+            if !self.asleep {
+                self.asleep = true
+                self.wokeAt = nil
+                if self.timer != nil { self.sleptAt = Self.now }
+            }
+            // on the way there the timer draws
+            if self.sleptAt == nil { self.rest(at: date) }
         }
     }
 
-    /// always-on: one still picture for this minute
-    func still(at date: Date) {
-        queue.async {
-            self.timer?.cancel()
-            self.timer = nil
-            self.asleep = true
-            self.warmUp()
-            self.draw(at: date, dimmed: 1, rows: V2(0.95, 0.95))
-        }
+    private func rest(at date: Date) {
+        stop()
+        draw(at: date, dimmed: 1, rows: V2(0.95, 0.95))
     }
 
     /// gets the shapes of the other style ready before the crown needs them
@@ -83,36 +98,46 @@ final class FlowEngine: @unchecked Sendable {
 
     private func tick() {
         #if FLOW_METER
-        if FlowMeter.shared.frozen {
-            if wokeAt == nil, let c = clock, times(Date()).now == c.now { return }
-            wokeAt = nil
-            draw(at: Date(), dimmed: 0, rows: V2(1, 1))
-            return
-        }
+        let frozen = FlowMeter.shared.frozen
+        if frozen, sleptAt == nil, wokeAt == nil, let c = clock, times(Date()).now == c.now { return }
         let began = FlowMeter.thread
-        light.step(wrist: wrist?() ?? V2(0, 0))
-        let lit = FlowMeter.thread
+        var lit = began
         defer { FlowMeter.shared.frame(light: lit - began, picture: FlowMeter.thread - lit) }
         #else
-        light.step(wrist: wrist?() ?? V2(0, 0))
+        let frozen = false
         #endif
-        var dimmed: Float = 0, rows = V2(1, 1)
-        if let w = wokeAt {
-            let t = Self.now - w
+        var dimmed: Float = 0, home: Float = 0, rows = V2(1, 1)
+        if let start = sleptAt {
+            let t = Self.now - start
+            if t >= 1.5 { return rest(at: Date()) }
+            dimmed = FlowCurve.sleeping(t)
+            home = FlowCurve.home(t)
+            rows = FlowCurve.shrinking(t)
+        } else if let start = wokeAt {
+            let t = Self.now - start
             dimmed = FlowCurve.waking(t)
+            home = FlowCurve.leaving(t)
             rows = FlowCurve.rows(t)
             if t > 3 {
                 wokeAt = nil
                 rows = V2(1, 1)
             }
         }
+        if dimmed < 1, !frozen {
+            // on the way into always-on the wrist no longer counts
+            let push = sleptAt == nil ? wrist?() ?? V2(0, 0) : V2(0, 0)
+            light.step(wrist: push, speed: editing ? 0 : 1 - dimmed, centre: home, turn: FlowCurve.turn(dimmed))
+        }
+        #if FLOW_METER
+        lit = FlowMeter.thread
+        #endif
         draw(at: Date(), dimmed: dimmed, rows: rows)
     }
 
     private func draw(at date: Date, dimmed: Float, rows: V2) {
         let look = self.look
         let shape = field(Key(time: times(date).now, style: look.shownStyle))
-        let setup = FlowGlass.Setup(rows: rows, rim: 1.5 + 0.5 * dimmed, thinner: look.thinner)
+        let setup = FlowGlass.Setup(rows: rows, rim: 1.5 + 0.5 * dimmed)
         renderer.draw(light: light, field: shape, look: look, setup: setup, dimmed: dimmed)
         if let image = renderer.image() {
             DispatchQueue.main.async { self.show?(image) }

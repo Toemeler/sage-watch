@@ -19,6 +19,9 @@ for f in sorted(before.glob("*.rgb")):
     psnr = 99.0 if mse == 0 else 10 * np.log10(255 ** 2 / mse)
     worst.append((float(d.mean()), int(p.max()), 100 * float((p > 2).mean()), 100 * float((p > 8).mean()), psnr))
     lines.append(f"| {f.stem} | {worst[-1][0]:.4f} | {worst[-1][1]} | {worst[-1][2]:.3f} % | {worst[-1][3]:.4f} % | {psnr:.1f} |")
+for f in sorted(before.glob("*.f32")):
+    a, b = (np.fromfile(d / f.name, np.float32) for d in (before, now))
+    lines.append(f"| {f.stem}, amount of light | {np.abs(a - b).mean() * 255:.4f} | {np.abs(a - b).max() * 255:.2f} | | | |")
 w = np.array(worst)
 lines.append(f"| **all {len(w)}, mean** | {w[:, 0].mean():.4f} | {w[:, 1].mean():.1f} | {w[:, 2].mean():.3f} % | {w[:, 3].mean():.4f} % | {w[:, 4].mean():.1f} |")
 lines.append(f"| **all {len(w)}, worst** | {w[:, 0].max():.4f} | {int(w[:, 1].max())} | {w[:, 2].max():.3f} % | {w[:, 3].max():.4f} % | {w[:, 4].min():.1f} |")

@@ -39,9 +39,9 @@ struct Bench {
         let hour = FlowField(hour: 10, minute: 0, style: .two)
         do {
             let light = FlowLight(), renderer = FlowRenderer()
-            func shot(_ name: String, _ l: FlowLook, _ f: FlowField, dimmed: Float = 0, thinner: Float = 0) throws {
+            func shot(_ name: String, _ l: FlowLook, _ f: FlowField, dimmed: Float = 0) throws {
                 let r: V2 = dimmed > 0 ? V2(1 - 0.05 * dimmed, 1 - 0.05 * dimmed) : V2(1, 1)
-                renderer.draw(light: light, field: f, look: l, setup: FlowGlass.Setup(rows: r, rim: 1.5 + 0.5 * dimmed, thinner: thinner), dimmed: dimmed)
+                renderer.draw(light: light, field: f, look: l, setup: FlowGlass.Setup(rows: r, rim: 1.5 + 0.5 * dimmed), dimmed: dimmed)
                 try picture(renderer).write(to: out.appendingPathComponent(name + ".rgb"))
             }
             for step in 1...900 {
@@ -53,6 +53,9 @@ struct Bench {
                     try shot("s\(step)-jetblack-I", look("jetblack"), fields[.one]!)
                     try shot("s\(step)-hero01-II", look("hero01", .two), fields[.two]!)
                 }
+                if [150, 420, 900].contains(step) {
+                    try Data(bytes: light.red, count: 4 * FlowLight.dw * FlowLight.dh).write(to: out.appendingPathComponent("light-\(step).f32"))
+                }
                 if step == 420 {
                     for c in FlowColor.all { try shot("c-" + c.id, look(c.id), fields[.one]!) }
                     try shot("hour-hero02-II", look("hero02", .two), hour)
@@ -62,9 +65,30 @@ struct Bench {
                     try shot("alwayson-jetblack-I", look("jetblack"), fields[.one]!, dimmed: 1)
                     try shot("alwayson-hero01-II", look("hero01", .two), fields[.two]!, dimmed: 1)
                     try shot("waking-hero05-I", look("hero05"), fields[.one]!, dimmed: 0.4)
-                    try shot("change-jetblack-I", look("jetblack"), fields[.one]!, thinner: 3)
+                    var change = look("jetblack")
+                    change.nextStyle = .two
+                    change.styleBlend = 0.3
+                    try shot("change-jetblack-I", change, fields[.one]!)
                 }
             }
+        }
+
+        // the way into always-on, and standing still while the look is changed
+        do {
+            let light = FlowLight(), renderer = FlowRenderer()
+            func shot(_ name: String) throws {
+                renderer.draw(light: light, field: fields[.one]!, look: look("jetblack"), setup: FlowGlass.Setup(), dimmed: 0)
+                try picture(renderer).write(to: out.appendingPathComponent(name + ".rgb"))
+            }
+            for _ in 0..<200 { light.step() }
+            for k in 1...30 {
+                let p = Float(k) / 30
+                light.step(speed: 1 - p, centre: p, turn: p * 0.7)
+            }
+            try shot("asleep-jetblack-I")
+            for _ in 0..<60 { light.step() }
+            for _ in 0..<15 { light.step(speed: 0) }
+            try shot("standing-jetblack-I")
         }
 
         // MARK: time

@@ -28,7 +28,121 @@ final class FlowTests: XCTestCase {
         for i in 0..<(FlowLight.dw * FlowLight.dh) { XCTAssertTrue(light.red[i].isFinite) }
     }
 
+    /// while the look is changed nothing moves, only the colour gathers
+    func testLightStandsStill() {
+        let light = FlowLight()
+        for _ in 0..<120 { light.step() }
+        let before = Array(UnsafeBufferPointer(start: light.red, count: FlowLight.dw * FlowLight.dh))
+        for _ in 0..<60 { light.step(speed: 0) }
+        for i in before.indices { XCTAssertGreaterThan(light.red[i], before[i] - 0.05) }
+    }
+
+    func testGoesToAlwaysOnAndBack() {
+        let engine = FlowEngine()
+        var count = 0, last: CGImage?
+        engine.show = { image in
+            count += 1
+            last = image
+        }
+        func wait(_ seconds: Double) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
+        func brightness() -> Double {
+            guard let data = last?.dataProvider?.data as Data? else { return -1 }
+            return Double(data.reduce(0) { $0 + Int($1) }) / Double(data.count)
+        }
+        engine.run()
+        wait(3)
+        XCTAssertGreaterThan(count, 20)
+        let awake = brightness()
+        engine.still(at: Date())
+        wait(3)
+        let resting = count
+        XCTAssertLessThan(brightness(), awake)
+        wait(1)
+        XCTAssertEqual(count, resting, "always-on is one still picture")
+        engine.still(at: Date())
+        wait(1)
+        XCTAssertEqual(count, resting + 1, "one new picture per minute")
+        engine.run()
+        wait(2)
+        XCTAssertGreaterThan(count, resting + 10)
+        engine.pause()
+    }
+
     // MARK: glass
+
+    /// FlowCore.c draws the glass, FlowGlass.swift describes it: after a change in one of them the other has to follow
+    func testQuickPicture() {
+        let light = FlowLight()
+        for _ in 0..<200 { light.step() }
+        let quick = FlowRenderer(), model = FlowRenderer()
+        defer { FlowRenderer.quick = true }
+        var look = FlowLook()
+        look.color = FlowColor.index(of: "jetblack")
+        look.nextColor = look.color
+        for (h, m, style, dimmed, cover, blend) in [(22, 36, FlowStyle.one, Float(0), Float(0), Float(0)), (14, 58, .two, 0, 0, 0), (10, 0, .two, 0.3, 0, 0),
+                                                    (9, 47, .one, 1, 0, 0), (22, 36, .two, 0, 1, 0), (22, 36, .one, 0, 0.4, 0.3)] {
+            look.style = style
+            look.nextStyle = blend > 0 ? (style == .one ? .two : .one) : style
+            look.styleBlend = blend
+            look.cover = cover
+            let field = FlowField(hour: h, minute: m, style: look.shownStyle)
+            let setup = FlowGlass.Setup(rows: V2(1 - 0.05 * dimmed, 1 - 0.04 * dimmed), rim: 1.5 + 0.5 * dimmed)
+            FlowRenderer.quick = true
+            quick.draw(light: light, field: field, look: look, setup: setup, dimmed: dimmed)
+            FlowRenderer.quick = false
+            model.draw(light: light, field: field, look: look, setup: setup, dimmed: dimmed)
+            var biggest = 0, off = 0
+            for (a, b) in zip(quick.bytes, model.bytes) where a != b {
+                biggest = max(biggest, abs(Int(a) - Int(b)))
+                off += 1
+            }
+            XCTAssertLessThanOrEqual(biggest, 2, "\(h):\(m), style \(style), always-on \(dimmed), background off \(cover)")
+            XCTAssertLessThan(off, quick.bytes.count / 20)
+        }
+    }
+
+    /// a made-up digit file: a square of 80 pt with a round hole
+    static func sampleFile() throws -> Data {
+        let k = 0.25 * 0.5522847
+        let hole: [[[Double]]] = [
+            [[0.75, -0.5], [0.75, -0.5 + k], [0.5 + k, -0.25], [0.5, -0.25]], [[0.5, -0.25], [0.5 - k, -0.25], [0.25, -0.5 + k], [0.25, -0.5]],
+            [[0.25, -0.5], [0.25, -0.5 - k], [0.5 - k, -0.75], [0.5, -0.75]], [[0.5, -0.75], [0.5 + k, -0.75], [0.75, -0.5 - k], [0.75, -0.5]],
+        ]
+        let square: [[[Double]]] = [[[0, 0], [1, 0]], [[1, 0], [1, -1]], [[1, -1], [0, -1]], [[0, -1], [0, 0]]]
+        let row = [[["g": "a", "x": 30.0] as [String: Any]]]
+        let rows = Array(repeating: row[0], count: 60)
+        let hours = Array(repeating: ["g": "a", "s": 120.0, "x": 21.0, "y": 158.5] as [String: Any], count: 24)
+        return try JSONSerialization.data(withJSONObject: ["size": 80, "base": [93, 179], "glyphs": ["a": [square, hole]],
+                                                           "rows": ["1": rows, "2": rows], "hours": ["1": hours, "2": hours]])
+    }
+
+    func testExactOutlines() throws {
+        let file = try XCTUnwrap(FlowOutlines(Self.sampleFile()))
+        XCTAssertNil(FlowOutlines(Data("{}".utf8)))
+        let f = FlowField(hour: 10, minute: 9, style: .one, outlines: file)
+        func at(_ x: Int, _ y: Int) -> Int { y * 2 * FlowField.width + x * 2 }
+        // pixel centres are a quarter point further
+        XCTAssertEqual(f.d[at(35, 53)], -5.25, accuracy: 0.01)
+        XCTAssertEqual(f.nx[at(35, 53)], -1, accuracy: 0.001)
+        XCTAssertEqual(f.ny[at(35, 53)], 0, accuracy: 0.001)
+        XCTAssertEqual(f.d[at(70, 53)], 20 - 0.354, accuracy: 0.05)
+        XCTAssertEqual(f.d[at(20, 53)], 9.75, accuracy: 0.01)
+        XCTAssertEqual(f.d[at(35, 141)], -5.25, accuracy: 0.01)
+        let large = FlowField(hour: 10, minute: 0, style: .two, outlines: file)
+        XCTAssertEqual(large.d[at(26, 98)], -5.25, accuracy: 0.01)
+    }
+
+    func testStyleFades() {
+        var l = FlowLook()
+        XCTAssertEqual(l.ink, 1)
+        l.nextStyle = .two
+        XCTAssertEqual(l.ink, 1, accuracy: 0.001)
+        l.styleBlend = 0.5
+        XCTAssertEqual(l.ink, 0, accuracy: 0.001)
+        XCTAssertEqual(l.shownStyle, .two)
+        l.styleBlend = 0.9
+        XCTAssertGreaterThan(l.ink, 0.8)
+    }
 
     /// the lens magnifies jumps of the edge direction into cracks, so there must be none
     func testNoCracks() {
@@ -151,7 +265,7 @@ final class FlowTests: XCTestCase {
         func shot(_ name: String, _ h: Int, _ m: Int, _ look: FlowLook, dimmed: Float = 0) throws {
             let rows: V2 = dimmed > 0 ? V2(0.95, 0.95) : V2(1, 1)
             renderer.draw(light: light, field: FlowField(hour: h, minute: m, style: look.shownStyle), look: look,
-                          setup: FlowGlass.Setup(rows: rows, rim: 1.5 + 0.5 * dimmed, thinner: look.thinner), dimmed: dimmed)
+                          setup: FlowGlass.Setup(rows: rows, rim: 1.5 + 0.5 * dimmed), dimmed: dimmed)
             let image = try XCTUnwrap(renderer.image())
             XCTAssertEqual(image.width, 324)
             XCTAssertEqual(image.height, 394)
@@ -183,6 +297,25 @@ final class FlowTests: XCTestCase {
             try shot("change-\(Int(t * 100))", 22, 36, l)
         }
 
+        // everything needed to calculate one picture a second time elsewhere and compare
+        func save(_ q: UnsafePointer<Float>, _ n: Int, _ name: String) throws {
+            try Data(bytes: q, count: n * 4).write(to: folder.appendingPathComponent(name))
+        }
+        let whole = FlowField.width * FlowField.height
+        try save(light.red, FlowLight.dw * FlowLight.dh, "check-red.f32")
+        try save(light.blue, FlowLight.dw * FlowLight.dh, "check-blue.f32")
+        for (name, style, color, dimmed) in [("one", FlowStyle.one, "hero01", Float(0)), ("two", .two, "jetblack", 0), ("dim", .two, "hero02", 1)] {
+            let shape = FlowField(hour: 22, minute: 36, style: style)
+            try save(shape.d, whole, "check-\(name).f32")
+            renderer.draw(light: light, field: shape, look: look(color, style),
+                          setup: FlowGlass.Setup(rows: dimmed > 0 ? V2(0.95, 0.95) : V2(1, 1), rim: 1.5 + 0.5 * dimmed), dimmed: dimmed)
+            try renderer.bytes.write(to: folder.appendingPathComponent("check-\(name).rgba"))
+        }
+        let sample = try Self.sampleFile()
+        try sample.write(to: folder.appendingPathComponent("check-outline.json"))
+        let exact = FlowField(hour: 22, minute: 36, style: .two, outlines: FlowOutlines(sample))
+        try save(exact.d, whole, "check-outline.f32")
+
         // how long one picture takes on this machine
         let field = FlowField(hour: 22, minute: 36, style: .one), l = look("jetblack")
         func time(_ rounds: Int, _ work: () -> Void) -> Double {
@@ -193,14 +326,17 @@ final class FlowTests: XCTestCase {
         let step = time(90) { light.step() }
         let draw = time(90) { renderer.draw(light: light, field: field, look: l, setup: FlowGlass.Setup(), dimmed: 0) }
         let copy = time(90) { _ = renderer.image() }
-        var thin: Float = 0
+        var rim: Float = 1.5
         let glass = time(30) {
-            thin += 0.01
-            renderer.draw(light: light, field: field, look: l, setup: FlowGlass.Setup(thinner: thin), dimmed: 0)
+            rim += 0.01
+            renderer.draw(light: light, field: field, look: l, setup: FlowGlass.Setup(rim: rim), dimmed: 0)
         }
         let begin = Date()
         _ = FlowField(hour: 14, minute: 58, style: .two)
         let shape = Date().timeIntervalSince(begin) * 1000
-        try "light \(step) ms, draw \(draw) ms, image \(copy) ms, draw with new glass \(glass) ms, shapes \(shape) ms\n".write(to: folder.appendingPathComponent("speed.txt"), atomically: true, encoding: .utf8)
+        let again = Date()
+        _ = FlowField(hour: 14, minute: 58, style: .two, outlines: FlowOutlines(sample))
+        let outline = Date().timeIntervalSince(again) * 1000
+        try "light \(step) ms, draw \(draw) ms, image \(copy) ms, draw with new glass \(glass) ms, shapes \(shape) ms, exact outlines \(outline) ms\n".write(to: folder.appendingPathComponent("speed.txt"), atomically: true, encoding: .utf8)
     }
 }

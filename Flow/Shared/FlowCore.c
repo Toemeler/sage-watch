@@ -366,36 +366,46 @@ void flow_fluid_step(FlowFluid *f, float dt, const FlowBlob *blobs, int count, f
 enum {
     PW = 2 * DW, PH = 2 * DH,
     SHADES = 512,
-    MOST = 16,            // samples of one pixel
-    SCALE = 64            // colours seen through the glass are whole numbers, 64 steps per step of the screen
+    // The background in half and in quarter size: four numbers per place (blue, green, red, unused), 32 steps per
+    // step of the screen. Two places of margin on every side.
+    W1 = PW / 2, H1 = PH / 2, W2 = W1 / 2, H2 = H1 / 2,
+    EDGE = 2, ROW1 = W1 + 2 * EDGE,
+    FINE = 5, WHITE = 255 << FINE
 };
 
-typedef struct { uint16_t cell; int16_t tx, ty; uint16_t unused; } Look;             // where a pixel looks
-typedef struct { uint16_t cell; int16_t tx, ty, cover, rim; } Sample;
-typedef struct { int32_t pixel; int32_t count; } Run;                                 // pixels side by side
-typedef struct { int32_t pixel; int16_t samples; int16_t open; } Edge;                // `open`: what the glass leaves free
+/// where a pixel looks: in the half size, and in the full size (near the edge of the glass) or the quarter size (inside)
+typedef struct { int32_t half, other; int16_t hx, hy, ox, oy; } Look;
+
+/// pixels of the glass, in reading order; always a multiple of 8, the last one repeated
+typedef struct {
+    int count, space;
+    Look *look;
+    int32_t *pixel;
+    int16_t *mix, *cover, *rim;         // how much of the half size, how much glass, how bright the rim: 0...32767
+} Glass;
 
 struct FlowPainter {
     uint32_t pixels[SHADES];
-    int16_t glass[SHADES][4];
-    int black;                          // all pixels are the same
-    int16_t *through;                   // DW x DH x 4
-    // where every column and row looks, and how strongly the colour fringe moves it
+    // where every column looks, and how strongly the colour fringe moves it
     int32_t column[PW];                 // place * 2
     float columnPart[PW], columnPlace[PW], columnBend[PW];
-    Run *runs;
-    Look *looks;
-    Edge *edgePixels;
-    Sample *samples;
-    int runCount, lookCount, edgeCount, sampleCount;
-    int runSpace, lookSpace, edgeSpace, sampleSpace;
-    int next;                           // the pixel that would continue the last run
-    int32_t from[DH], to[DH];           // the part of each row of `through` the glass looks at
+    uint32_t *full;                     // the background in full light while the screen shows something darker
+    const uint32_t *seen;               // what the glass looks at: `full` or the finished background itself
+    int16_t *rough, *one, *two;
+    float *shape;                       // digits in another size: distance, edge direction x, y
+    Glass sharp, soft;
+    uint32_t *done;
+    int doneSpace;
 };
 
 FlowPainter *flow_painter_make(void) {
     FlowPainter *p = room(sizeof *p);
-    p->through = room(DW * DH * 4 * sizeof(int16_t));
+    const size_t level = (size_t)ROW1 * (H1 + 2 * EDGE) * 4 * sizeof(int16_t);
+    p->rough = room(level);
+    p->one = room(level);
+    p->two = room(level);
+    p->full = room(PW * PH * sizeof(uint32_t));
+    p->seen = p->full;
     for (int x = 0; x < PW; x++) {
         const float q = (x + 4.5f) / (PW + 8), s = q * DW - 0.5f, held = clampf(s, 0, DW - 1);
         const int i = held < DW - 2 ? (int)held : DW - 2;
@@ -407,88 +417,196 @@ FlowPainter *flow_painter_make(void) {
     return p;
 }
 
+static void drop(Glass *g) {
+    free(g->look);
+    free(g->pixel);
+    free(g->mix);
+    free(g->cover);
+    free(g->rim);
+}
+
 void flow_painter_free(FlowPainter *p) {
-    free(p->through);
-    free(p->runs);
-    free(p->looks);
-    free(p->edgePixels);
-    free(p->samples);
+    free(p->full);
+    free(p->rough);
+    free(p->one);
+    free(p->two);
+    free(p->shape);
+    free(p->done);
+    drop(&p->sharp);
+    drop(&p->soft);
     free(p);
 }
 
-void flow_painter_colours(FlowPainter *p, const uint32_t *pixels, const float *glass) {
-    memcpy(p->pixels, pixels, sizeof p->pixels);
-    p->black = 1;
-    for (int i = 0; i < SHADES; i++) {
-        if (pixels[i] != pixels[0]) p->black = 0;
-        // four of these added up are the average of four pixels in steps of 1 / SCALE
-        for (int k = 0; k < 3; k++) p->glass[i][k] = (int16_t)lrintf(glass[4 * i + k] * (SCALE / 4));
-        p->glass[i][3] = 255 * (SCALE / 4);
-    }
-}
+void flow_painter_colours(FlowPainter *p, const uint32_t *pixels) { memcpy(p->pixels, pixels, sizeof p->pixels); }
 
-static int16_t part(float x) { return (int16_t)clampf(x * 32768 + 0.5f, 0, 32767); }
+// MARK: where the glass looks
 
-typedef struct { float x, y, cover, rim; } Raw;
-
-static void begin(FlowPainter *p) {
-    p->runCount = p->lookCount = p->edgeCount = p->sampleCount = 0;
-    p->next = -1;
-    for (int r = 0; r < DH; r++) { p->from[r] = DW; p->to[r] = 0; }
-}
-
-static void *grown(void *q, int used, int *space, size_t size) {
-    if (used < *space) return q;
-    *space = used + used / 2 + 4096;
-    q = realloc(q, (size_t)*space * size);
+static void *longer(void *q, size_t bytes) {
+    q = realloc(q, bytes);
     if (!q) abort();
     return q;
 }
 
-/// adds one pixel of glass; pixels come in reading order
-static inline void add(FlowPainter *p, int pixel, int count, const Raw *raw) {
-    const int plain = count == 1 && raw->cover >= 0.999f && raw->rim <= 0;
-    float covered = 0;
-    p->samples = grown(p->samples, p->sampleCount + count, &p->sampleSpace, sizeof(Sample));
-    for (int k = 0; k < count; k++) {
-        const float fx = clampf(raw[k].x, 0, DW - 1), fy = clampf(raw[k].y, 0, DH - 1);
-        const int ix = (int)fx < DW - 2 ? (int)fx : DW - 2, iy = (int)fy < DH - 2 ? (int)fy : DH - 2;
-        for (int r = iy; r < iy + 2; r++) {
-            if (ix < p->from[r]) p->from[r] = ix;
-            if (ix + 2 > p->to[r]) p->to[r] = ix + 2;
-        }
-        const uint16_t cell = (uint16_t)(iy * DW + ix);
-        if (plain) {
-            p->looks = grown(p->looks, p->lookCount, &p->lookSpace, sizeof(Look));
-            p->looks[p->lookCount++] = (Look){cell, part(fx - ix), part(fy - iy), 0};
-        } else {
-            p->samples[p->sampleCount++] = (Sample){cell, part(fx - ix), part(fy - iy), part(raw[k].cover), part(raw[k].rim)};
-            covered += raw[k].cover;
-        }
-    }
-    if (!plain) {
-        p->edgePixels = grown(p->edgePixels, p->edgeCount, &p->edgeSpace, sizeof(Edge));
-        p->edgePixels[p->edgeCount++] = (Edge){pixel, (int16_t)count, covered < 0.999f ? part(1 - covered) : 0};
-    } else if (pixel == p->next) {
-        p->runs[p->runCount - 1].count++;
-        p->next++;
-    } else {
-        p->runs = grown(p->runs, p->runCount, &p->runSpace, sizeof(Run));
-        p->runs[p->runCount++] = (Run){pixel, 1};
-        p->next = pixel + 1;
+/// room for `more` pixels
+static void grow(Glass *g, int more) {
+    if (g->count + more <= g->space) return;
+    g->space = 2 * g->count + more + 8192;
+    const size_t n = (size_t)g->space;
+    g->look = longer(g->look, n * sizeof(Look));
+    g->pixel = longer(g->pixel, n * sizeof(int32_t));
+    g->mix = longer(g->mix, n * sizeof(int16_t));
+    g->cover = longer(g->cover, n * sizeof(int16_t));
+    g->rim = longer(g->rim, n * sizeof(int16_t));
+}
+
+/// the number of pixels becomes a multiple of 8
+static void fillUp(Glass *g) {
+    if (g->count == 0) return;
+    grow(g, 8);
+    for (const int last = g->count - 1; g->count % 8; g->count++) {
+        g->look[g->count] = g->look[last];
+        g->pixel[g->count] = g->pixel[last];
+        g->mix[g->count] = g->mix[last];
+        g->cover[g->count] = g->cover[last];
+        g->rim[g->count] = g->rim[last];
     }
 }
 
-void flow_painter_glass(FlowPainter *p, int pixels, const int32_t *index, const int32_t *first,
-                        const float *x, const float *y, const float *cover, const float *rim) {
-    begin(p);
-    for (int n = 0; n < pixels; n++) {
-        Raw raw[MOST];
-        int count = 0;
-        for (int k = first[n]; k < first[n + 1] && count < MOST; k++) raw[count++] = (Raw){x[k], y[k], cover[k], rim[k]};
-        add(p, index[n], count, raw);
+/// places in a picture of w x h: which cell (in steps of `unit`), and which part of the way to the next one
+static inline void cells(f4 x, f4 y, int w, int h, int row, int unit, int32_t *cell, int32_t *tx, int32_t *ty) {
+    const f4 fx = clamp(x, all(0), all(w - 1)), fy = clamp(y, all(0), all(h - 1)), one = all(32768);
+    const int32x4_t ix = vminq_s32(vcvtq_s32_f32(fx), vdupq_n_s32(w - 2)), iy = vminq_s32(vcvtq_s32_f32(fy), vdupq_n_s32(h - 2));
+    const int32x4_t most = vdupq_n_s32(32767);
+    vst1q_s32(cell, vmulq_n_s32(vmlaq_n_s32(ix, iy, row), unit));
+    vst1q_s32(tx, vminq_s32(vcvtnq_s32_f32(vmulq_f32(vsubq_f32(fx, vcvtq_f32_s32(ix)), one)), most));
+    vst1q_s32(ty, vminq_s32(vcvtnq_s32_f32(vmulq_f32(vsubq_f32(fy, vcvtq_f32_s32(iy)), one)), most));
+}
+
+/// 1...4 only
+static inline f4 log2of(f4 x) {
+    const uint32x4_t big = vcgeq_f32(x, all(2));
+    x = vbslq_f32(big, vmulq_f32(x, all(0.5f)), x);
+    const f4 s = vdivq_f32(vsubq_f32(x, all(1)), vaddq_f32(x, all(1))), q = vmulq_f32(s, s);
+    f4 v = vfmaq_f32(all(1.0f / 7), q, all(1.0f / 9));
+    v = vfmaq_f32(all(1.0f / 5), q, v);
+    v = vfmaq_f32(all(1.0f / 3), q, v);
+    v = vfmaq_f32(all(1), q, v);
+    return vaddq_f32(vmulq_f32(vmulq_f32(s, all(2.8853901f)), v), vreinterpretq_f32_u32(vandq_u32(big, vreinterpretq_u32_f32(all(1)))));
+}
+
+static inline f4 unit(f4 x) { return clamp(x, all(0), all(1)); }
+
+/// The same digits in another size: each row around its own middle (y = `middle`). Rows `from` to `to` of the picture.
+static void resize(FlowPainter *p, const float *d, const float *nx, const float *ny, float size, float middle, int from, int to) {
+    float *od = p->shape, *ox = od + PW * PH, *oy = ox + PW * PH;
+    const f4 first = {0.5f, 1.5f, 2.5f, 3.5f}, cx = all(PW / 2.0f), s = all(size);
+    for (int y = from; y < to; y++) {
+        const float fy = (y + 0.5f - middle) / size + middle - 0.5f;
+        const int iy = (int)floorf(fy);
+        for (int x = 0; x < PW; x += 4) vst1q_f32(od + y * PW + x, all(99));
+        if (iy < 0 || iy >= PH - 1) continue;
+        const f4 ty = all(fy - iy);
+        for (int x = 0; x < PW; x += 4) {
+            const f4 fx = vsubq_f32(vaddq_f32(vdivq_f32(vsubq_f32(vaddq_f32(all(x), first), cx), s), cx), all(0.5f));
+            const f4 down = vrndmq_f32(fx), tx = vsubq_f32(fx, down);
+            const int32x4_t wanted = vcvtq_s32_f32(down), ix = vmaxq_s32(vminq_s32(wanted, vdupq_n_s32(PW - 2)), vdupq_n_s32(0));
+            int32_t j[4];
+            vst1q_s32(j, vaddq_s32(ix, vdupq_n_s32(iy * PW)));
+#define FOUR(q, v) f4 v; { \
+            const f4 u01 = vcombine_f32(vld1_f32(q + j[0]), vld1_f32(q + j[1])), u23 = vcombine_f32(vld1_f32(q + j[2]), vld1_f32(q + j[3])); \
+            const f4 l01 = vcombine_f32(vld1_f32(q + j[0] + PW), vld1_f32(q + j[1] + PW)), l23 = vcombine_f32(vld1_f32(q + j[2] + PW), vld1_f32(q + j[3] + PW)); \
+            const f4 a = lerp(u01, l01, ty), b = lerp(u23, l23, ty); \
+            v = lerp(vuzp1q_f32(a, b), vuzp2q_f32(a, b), tx); }
+            FOUR(d, dist)
+            dist = vmulq_f32(dist, s);
+            const uint32x4_t near = vandq_u32(vcleq_f32(dist, all(1.6f)), vceqq_s32(ix, wanted));
+            if (vmaxvq_u32(near) == 0) continue;
+            FOUR(nx, u)
+            FOUR(ny, v)
+#undef FOUR
+            const f4 l = vmaxq_f32(vsqrtq_f32(vfmaq_f32(vmulq_f32(u, u), v, v)), all(1e-9f));
+            const int o = y * PW + x;
+            vst1q_f32(od + o, vbslq_f32(near, dist, all(99)));
+            vst1q_f32(ox + o, vdivq_f32(u, l));
+            vst1q_f32(oy + o, vdivq_f32(v, l));
+        }
     }
 }
+
+void flow_painter_glass(FlowPainter *p, const float *d, const float *nx, const float *ny, FlowDigits s) {
+    if (s.upper != 1 || s.lower != 1) {
+        if (!p->shape) p->shape = room(3 * PW * PH * sizeof(float));
+        if (s.single) {
+            resize(p, d, nx, ny, s.upper, PH / 2.0f, 0, PH);
+        } else {
+            resize(p, d, nx, ny, s.upper, s.upper_middle, 0, PH / 2);
+            resize(p, d, nx, ny, s.lower, s.lower_middle, PH / 2, PH);
+        }
+        d = p->shape;
+        nx = d + PW * PH;
+        ny = nx + PW * PH;
+    }
+    p->sharp.count = p->soft.count = 0;
+    const f4 first = {0, 1, 2, 3};
+    for (int y = 0; y < PH; y++) {
+        const float *r = d + y * PW, *a = d + (y & ~1) * PW, *b = a + PW;
+        for (int x = 0; x < PW; x += 4) {
+            const f4 e = vld1q_f32(r + x);
+            const uint32x4_t near = vcleq_f32(e, all(0.8f));
+            if (vmaxvq_u32(near) == 0) continue;
+            // how much the distance changes inside each block of 2 x 2 pixels
+            const f4 across = vabsq_f32(vsubq_f32(vtrn2q_f32(e, e), vtrn1q_f32(e, e)));
+            const f4 down = vabsq_f32(vsubq_f32(vld1q_f32(b + x), vld1q_f32(a + x)));
+            const f4 soft = vmaxq_f32(vaddq_f32(across, down), all(1e-4f));
+            const f4 cover = unit(vsubq_f32(all(0.5f), vdivq_f32(e, soft)));
+            const uint32x4_t in = vandq_u32(near, vcgtq_f32(cover, all(0)));
+            if (vmaxvq_u32(in) == 0) continue;
+            const f4 u = vld1q_f32(nx + y * PW + x), v = vld1q_f32(ny + y * PW + x);
+            const f4 t = unit(vmulq_f32(e, all(-1 / s.depth)));
+            const f4 shift = vmulq_f32(all(-s.lens), vsubq_f32(all(1), vsqrtq_f32(vmulq_f32(t, vsubq_f32(all(2), t)))));
+            // the farther the lens reaches, the sharper the picture
+            const f4 place = vaddq_f32(shift, e);
+            const f4 wide = unit(vmulq_f32(vsubq_f32(all(100), place), all(1.0f / 180))), deep = unit(vmulq_f32(vaddq_f32(place, all(80)), all(1.0f / 89)));
+            const f4 radius = vfmaq_f32(all(2), all(1.5f), vsubq_f32(deep, wide));
+            const f4 level = log2of(vbslq_f32(vcltq_f32(radius, all(2)), vfmaq_f32(all(1), radius, all(0.5f)), radius));
+            const float side = 1 / (1 - s.spread);
+            const f4 lit = vaddq_f32(unit(vmulq_f32(vsubq_f32(vnegq_f32(v), all(s.spread)), all(side))), unit(vmulq_f32(vsubq_f32(v, all(s.spread)), all(side))));
+            const f4 rim = unit(vmulq_f32(unit(vaddq_f32(vdivq_f32(vaddq_f32(e, all(s.rim)), soft), all(0.5f))), lit));
+            const f4 px = vfmaq_f32(vaddq_f32(all(x), first), vmulq_f32(all(2), shift), u), py = vfmaq_f32(all(y), vmulq_f32(all(2), shift), v);
+
+            const uint32x4_t blurred = vcgeq_f32(level, all(1));
+            int32_t h[4], hx[4], hy[4], f[4], fx[4], fy[4], q[4], qx[4], qy[4], mix[4], covers[4], rims[4];
+            uint32_t inside[4], inner[4];
+            const f4 half = all(0.5f), quarter = all(0.25f), scale = all(32767);
+            const f4 cx = vaddq_f32(px, half), cy = vaddq_f32(py, half);
+            cells(vsubq_f32(vmulq_f32(cx, half), half), vsubq_f32(vmulq_f32(cy, half), half), W1, H1, ROW1, 4, h, hx, hy);
+            cells(px, py, PW, PH, PW, 1, f, fx, fy);
+            cells(vsubq_f32(vmulq_f32(cx, quarter), half), vsubq_f32(vmulq_f32(cy, quarter), half), W2, H2, ROW1, 4, q, qx, qy);
+            // sharp: level 0...1 from the full to the half size. blurred: 1...2 from the half to the quarter size
+            vst1q_s32(mix, vcvtnq_s32_f32(vmulq_f32(unit(vbslq_f32(blurred, vsubq_f32(all(2), level), level)), scale)));
+            vst1q_s32(covers, vcvtnq_s32_f32(vmulq_f32(cover, scale)));
+            vst1q_s32(rims, vcvtnq_s32_f32(vmulq_f32(rim, scale)));
+            vst1q_u32(inside, in);
+            vst1q_u32(inner, blurred);
+            for (int k = 0; k < 4; k++) {
+                if (!inside[k]) continue;
+                Glass *g = inner[k] ? &p->soft : &p->sharp;
+                grow(g, 1);
+                const int n = g->count++;
+                g->pixel[n] = y * PW + x + k;
+                g->look[n] = inner[k] ? (Look){h[k], q[k], (int16_t)hx[k], (int16_t)hy[k], (int16_t)qx[k], (int16_t)qy[k]}
+                                      : (Look){h[k], f[k], (int16_t)hx[k], (int16_t)hy[k], (int16_t)fx[k], (int16_t)fy[k]};
+                g->mix[n] = (int16_t)mix[k];
+                g->cover[n] = (int16_t)covers[k];
+                g->rim[n] = (int16_t)rims[k];
+            }
+        }
+    }
+    fillUp(&p->sharp);
+    fillUp(&p->soft);
+}
+
+// MARK: background
 
 /// which of the 512 shades every pixel of one row shows
 static void shades(const FlowPainter *p, const float *q, int y, uint16_t *out) {
@@ -532,71 +650,164 @@ static void shades(const FlowPainter *p, const float *q, int y, uint16_t *out) {
     }
 }
 
-void flow_painter_background(FlowPainter *p, const float *colour, uint32_t *out) {
-    uint16_t up[PW], down[PW];
-    for (int y = 0; y < DH; y++) {
-        const int from = p->from[y], to = p->to[y];
-        uint32_t *o = out + 2 * y * PW;
-        if (p->black) {
-            for (int x = 0; x < 2 * PW; x++) o[x] = p->pixels[0];
-            if (from >= to) continue;
-        }
-        shades(p, colour, 2 * y, up);
-        shades(p, colour, 2 * y + 1, down);
-        if (!p->black) {
-            for (int x = 0; x < PW; x++) o[x] = p->pixels[up[x]];
-            for (int x = 0; x < PW; x++) o[PW + x] = p->pixels[down[x]];
-        }
-        int16_t *t = p->through + 4 * y * DW;
-        for (int x = from; x < to; x++) {
-            const int16x4_t a = vadd_s16(vld1_s16(p->glass[up[2 * x]]), vld1_s16(p->glass[up[2 * x + 1]]));
-            const int16x4_t b = vadd_s16(vld1_s16(p->glass[down[2 * x]]), vld1_s16(p->glass[down[2 * x + 1]]));
-            vst1_s16(t + 4 * x, vadd_s16(a, b));
+/// `part` of the light, 0...1
+static void darken(const uint32_t *q, float part, uint32_t *o, int count) {
+    const uint8x16_t black = vreinterpretq_u8_u32(vdupq_n_u32(0xFF000000));
+    const uint8x8_t k = vdup_n_u8((uint8_t)clampf(part * 256 + 0.5f, 0, 255));
+    for (int x = 0; x < count; x += 4) {
+        const uint8x16_t c = vld1q_u8((const uint8_t *)(q + x));
+        const uint8x16_t v = vcombine_u8(vrshrn_n_u16(vmull_u8(vget_low_u8(c), k), 8), vrshrn_n_u16(vmull_u8(vget_high_u8(c), k), 8));
+        vst1q_u8((uint8_t *)(o + x), vorrq_u8(v, black));
+    }
+}
+
+void flow_painter_background(FlowPainter *p, const float *colour, float part, uint32_t *out) {
+    uint32_t *full = part < 1 ? p->full : out;
+    p->seen = full;
+    uint16_t shade[PW];
+    for (int y = 0; y < PH; y++) {
+        uint32_t *o = full + y * PW;
+        shades(p, colour, y, shade);
+        for (int x = 0; x < PW; x++) o[x] = p->pixels[shade[x]];
+        if (part <= 0) {
+            for (int x = 0; x < PW; x += 4) vst1q_u32(out + y * PW + x, vdupq_n_u32(0xFF000000));
+        } else if (part < 1) {
+            darken(o, part, out + y * PW, PW);
         }
     }
 }
 
-/// what the glass sees between four places; `w` holds the parts to the right (lane 1) and down (lane 2)
-static inline int16x4_t seen(const int16_t *t, int16x4_t w) {
-    const int16x8_t a = vld1q_s16(t), b = vld1q_s16(t + 4 * DW);
-    const int16x8_t v = vaddq_s16(a, vqrdmulhq_lane_s16(vsubq_s16(b, a), w, 2));
-    const int16x4_t l = vget_low_s16(v), r = vget_high_s16(v);
-    return vadd_s16(l, vqrdmulh_lane_s16(vsub_s16(r, l), w, 1));
+const uint32_t *flow_painter_seen(const FlowPainter *p) { return p->seen; }
+
+// MARK: the background as the glass sees it, softer and softer
+
+static inline int16_t *place(int16_t *q, int y) { return q + 4 * ((y + EDGE) * ROW1 + EDGE); }
+
+/// 13 neighbours in the shape of a diamond
+static void soften(int16_t *a, int16_t *o, int w, int h) {
+    for (int y = 0; y < h; y++) {
+        int16_t *r = place(a, y);
+        const int16x4_t left = vld1_s16(r), right = vld1_s16(r + 4 * (w - 1));
+        vst1q_s16(r - 8, vcombine_s16(left, left));
+        vst1q_s16(r + 4 * w, vcombine_s16(right, right));
+    }
+    const size_t row = (size_t)ROW1 * 4 * sizeof(int16_t);
+    for (int k = 1; k <= EDGE; k++) {
+        memcpy(place(a, -k) - 8, place(a, 0) - 8, row);
+        memcpy(place(a, h - 1 + k) - 8, place(a, h - 1) - 8, row);
+    }
+    enum { N = 4 * ROW1 };
+    for (int y = 0; y < h; y++) {
+        const int16_t *r = place(a, y);
+        int16_t *t = place(o, y);
+        for (int x = 0; x < 4 * w; x += 8, r += 8) {
+            const int16x8_t near = vaddq_s16(vaddq_s16(vld1q_s16(r - 4), vld1q_s16(r + 4)), vaddq_s16(vld1q_s16(r - N), vld1q_s16(r + N)));
+            const int16x8_t corner = vaddq_s16(vaddq_s16(vld1q_s16(r - N - 4), vld1q_s16(r - N + 4)), vaddq_s16(vld1q_s16(r + N - 4), vld1q_s16(r + N + 4)));
+            const int16x8_t far = vaddq_s16(vaddq_s16(vld1q_s16(r - 8), vld1q_s16(r + 8)), vaddq_s16(vld1q_s16(r - 2 * N), vld1q_s16(r + 2 * N)));
+            int16x8_t v = vqrdmulhq_n_s16(vld1q_s16(r), 3456);                 // 0.105469
+            v = vaddq_s16(v, vqrdmulhq_n_s16(near, 2956));                     // 0.0902099
+            v = vaddq_s16(v, vqrdmulhq_n_s16(corner, 2526));                   // 0.0770874
+            v = vaddq_s16(v, vqrdmulhq_n_s16(far, 1846));                      // 0.0563354
+            vst1q_s16(t + x, v);
+        }
+    }
 }
 
-void flow_painter_digits(const FlowPainter *p, uint32_t *out) {
-    const int16_t *through = p->through;
-    const Look *look = p->looks;
-    for (int n = 0; n < p->runCount; n++) {
-        uint32_t *o = out + p->runs[n].pixel;
-        int left = p->runs[n].count;
-        for (; left >= 2; left -= 2, look += 2, o += 2) {
-            const int16x4_t a = seen(through + 4 * look[0].cell, vld1_s16((const int16_t *)&look[0]));
-            const int16x4_t b = seen(through + 4 * look[1].cell, vld1_s16((const int16_t *)&look[1]));
-            vst1_u8((uint8_t *)o, vqrshrun_n_s16(vcombine_s16(a, b), 6));
-        }
-        if (left) {
-            const int16x4_t a = seen(through + 4 * look->cell, vld1_s16((const int16_t *)look));
-            vst1_lane_u32(o, vreinterpret_u32_u8(vqrshrun_n_s16(vcombine_s16(a, a), 6)), 0);
-            look++;
+static inline uint16x8_t beside(uint16x8_t a, uint16x8_t b) {
+    const uint64x2_t p = vreinterpretq_u64_u16(a), q = vreinterpretq_u64_u16(b);
+    return vaddq_u16(vreinterpretq_u16_u64(vtrn1q_u64(p, q)), vreinterpretq_u16_u64(vtrn2q_u64(p, q)));
+}
+
+void flow_painter_levels(FlowPainter *p) {
+    for (int y = 0; y < H1; y++) {
+        const uint8_t *a = (const uint8_t *)(p->seen + 2 * y * PW), *b = a + 4 * PW;
+        int16_t *o = place(p->rough, y);
+        for (int x = 0; x < W1; x += 2, a += 16, b += 16, o += 8) {
+            const uint8x16_t u = vld1q_u8(a), l = vld1q_u8(b);
+            const uint16x8_t sum = beside(vaddl_u8(vget_low_u8(u), vget_low_u8(l)), vaddl_high_u8(u, l));
+            vst1q_s16(o, vreinterpretq_s16_u16(vshlq_n_u16(sum, FINE - 2)));
         }
     }
-    const int16x4_t white = vdup_n_s16(255 * SCALE), zero = vdup_n_s16(0);
-    const Sample *s = p->samples;
-    for (int n = 0; n < p->edgeCount; n++) {
-        const Edge e = p->edgePixels[n];
-        int32x4_t sum = vdupq_n_s32(0);
-        for (int k = 0; k < e.samples; k++, s++) {
-            const int16x4_t w = vld1_s16((const int16_t *)s);
-            int16x4_t c = vmax_s16(vmin_s16(seen(through + 4 * s->cell, w), white), zero);
-            c = vadd_s16(c, vqrdmulh_n_s16(vsub_s16(white, c), s->rim));
-            sum = vmlal_lane_s16(sum, c, w, 3);
+    soften(p->rough, p->one, W1, H1);
+    for (int y = 0; y < H2; y++) {
+        const uint16_t *a = (const uint16_t *)place(p->one, 2 * y), *b = a + 4 * ROW1;
+        int16_t *o = place(p->rough, y);
+        for (int x = 0; x < W2; x += 2, a += 16, b += 16, o += 8) {
+            const uint16x8_t sum = beside(vaddq_u16(vld1q_u16(a), vld1q_u16(b)), vaddq_u16(vld1q_u16(a + 8), vld1q_u16(b + 8)));
+            vst1q_s16(o, vreinterpretq_s16_u16(vrshrq_n_u16(sum, 2)));
         }
-        if (e.open) {
-            const uint8x8_t under = vreinterpret_u8_u32(vdup_n_u32(out[e.pixel]));
-            sum = vmlal_n_s16(sum, vget_low_s16(vreinterpretq_s16_u16(vshll_n_u8(under, 6))), e.open);
-        }
-        const int16x4_t c = vqrshrn_n_s32(sum, 15);
-        vst1_lane_u32(out + e.pixel, vreinterpret_u32_u8(vqrshrun_n_s16(vcombine_s16(c, c), 6)), 0);
     }
+    soften(p->rough, p->two, W2, H2);
+}
+
+// MARK: digits
+
+/// between four places: `a` upper two, `b` lower two; tx and ty are lanes of `w`
+#define BETWEEN(a, b, w, tx, ty) ({ \
+    const int16x8_t v_ = vaddq_s16(a, vqrdmulhq_lane_s16(vsubq_s16(b, a), w, ty)); \
+    const int16x4_t l_ = vget_low_s16(v_); \
+    vadd_s16(l_, vqrdmulh_lane_s16(vsub_s16(vget_high_s16(v_), l_), w, tx)); })
+
+static inline int16x8_t bright(const uint32_t *q) { return vreinterpretq_s16_u16(vshll_n_u8(vld1_u8((const uint8_t *)q), FINE)); }
+
+/// colours of the pixels of `g` into `done`
+static void glaze(const FlowPainter *p, const Glass *g, int sharp, float ink, const uint32_t *out, uint32_t *done) {
+    const int16_t *one = place(p->one, 0), *two = place(p->two, 0);
+    const uint32_t *full = p->seen;
+    const int16x8_t white = vdupq_n_s16(WHITE), zero = vdupq_n_s16(0);
+    const int16_t solid = (int16_t)clampf(ink * 32767 + 0.5f, 0, 32767);
+    for (int n = 0; n < g->count; n += 8) {
+        int16_t halves[32], others[32];
+        for (int k = 0; k < 8; k++) {
+            const Look *q = g->look + n + k;
+            const int16x4_t w = vld1_s16(&q->hx);
+            const int16_t *h = one + q->half;
+            vst1_s16(halves + 4 * k, BETWEEN(vld1q_s16(h), vld1q_s16(h + 4 * ROW1), w, 0, 1));
+            if (sharp) {
+                vst1_s16(others + 4 * k, BETWEEN(bright(full + q->other), bright(full + q->other + PW), w, 2, 3));
+            } else {
+                const int16_t *t = two + q->other;
+                vst1_s16(others + 4 * k, BETWEEN(vld1q_s16(t), vld1q_s16(t + 4 * ROW1), w, 2, 3));
+            }
+        }
+        const int16x8x4_t h = vld4q_s16(halves), o = vld4q_s16(others);
+        const int16x8_t mix = vld1q_s16(g->mix + n), rim = vld1q_s16(g->rim + n);
+        int16x8_t c[3];
+        for (int i = 0; i < 3; i++) c[i] = vaddq_s16(o.val[i], vqrdmulhq_s16(vsubq_s16(h.val[i], o.val[i]), mix));
+        // the glass lifts dark light to 0.1, stretches bright light to 1.2 and makes colours stronger
+        const int16x8_t grey = vaddq_s16(vaddq_s16(vqrdmulhq_n_s16(c[2], 6966), vqrdmulhq_n_s16(c[1], 23436)), vqrdmulhq_n_s16(c[0], 2366));
+        const int16x8_t base = vsubq_s16(vdupq_n_s16(WHITE / 10), vqrdmulhq_n_s16(grey, 3277));
+        for (int i = 0; i < 3; i++) {
+            c[i] = vaddq_s16(vaddq_s16(c[i], vqrdmulhq_n_s16(c[i], 6554)), base);
+            c[i] = vmaxq_s16(vminq_s16(c[i], white), zero);
+            c[i] = vaddq_s16(c[i], vqrdmulhq_s16(vsubq_s16(white, c[i]), rim));
+        }
+        const int16x8_t cover = vqrdmulhq_n_s16(vld1q_s16(g->cover + n), solid);
+        if (vminvq_s16(cover) < 32735) {
+            uint32_t under[8];
+            for (int k = 0; k < 8; k++) under[k] = out[g->pixel[n + k]];
+            const uint8x8x4_t u = vld4_u8((const uint8_t *)under);
+            for (int i = 0; i < 3; i++) {
+                const int16x8_t b = vreinterpretq_s16_u16(vshll_n_u8(u.val[i], FINE));
+                c[i] = vaddq_s16(b, vqrdmulhq_s16(vsubq_s16(c[i], b), cover));
+            }
+        }
+        const uint8x8x4_t v = {{vqrshrun_n_s16(c[0], FINE), vqrshrun_n_s16(c[1], FINE), vqrshrun_n_s16(c[2], FINE), vdup_n_u8(255)}};
+        vst4_u8((uint8_t *)(done + n), v);
+    }
+}
+
+void flow_painter_digits(FlowPainter *p, float ink, uint32_t *out) {
+    if (ink <= 0) return;
+    const int count = p->sharp.count + p->soft.count;
+    if (count > p->doneSpace) {
+        p->doneSpace = count + 8192;
+        p->done = longer(p->done, (size_t)p->doneSpace * sizeof(uint32_t));
+    }
+    // the glass near the edge looks at the picture itself, so nothing is written into it before all of it is known
+    uint32_t *q = p->done, *r = q + p->sharp.count;
+    glaze(p, &p->sharp, 1, ink, out, q);
+    glaze(p, &p->soft, 0, ink, out, r);
+    for (int n = 0; n < p->sharp.count; n++) out[p->sharp.pixel[n]] = q[n];
+    for (int n = 0; n < p->soft.count; n++) out[p->soft.pixel[n]] = r[n];
 }

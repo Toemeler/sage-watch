@@ -31,7 +31,7 @@ final class FlowLight {
 
     deinit {
         flow_fluid_free(fluid)
-        plane.deallocate()
+        planes.deallocate()
     }
 
     /// amount of red and blue light, alternating, `flow_fluid_stride` places per row
@@ -40,7 +40,9 @@ final class FlowLight {
     // MARK: one step
 
     /// `wrist`: tilt of the wrist (-1...1 per axis). `speed`: 1 awake, towards 0 for always-on.
-    func step(wrist: V2 = V2(0, 0), speed: Float = 1) {
+    /// `speed`: 0 = the light stands still. `centre`: how far the main blob is on its way to the middle (0...1).
+    /// `turn`: angle by which the last two blobs are turned around the middle.
+    func step(wrist: V2 = V2(0, 0), speed: Float = 1, centre: Float = 0, turn: Float = 0) {
         frame += 1
         let dt = max(0.0001, speed / 30)
         time += dt
@@ -49,14 +51,20 @@ final class FlowLight {
 
         // where the blobs are, and how fast they move
         let angle = Float(frame % 360) / 30 * 0.5235988
-        let goal = Self.clamp01(V2(0.5, 0.5) + Self.aspect * V2(sin(angle), -cos(angle)) * 0.17 - tilt * 0.38)
+        let round = Self.clamp01(V2(0.5, 0.5) + Self.aspect * V2(sin(angle), -cos(angle)) * 0.17 - tilt * 0.38)
+        let goal = round + (V2(0.5, 0.5) - round) * centre
         let smoothed = head.map { $0 + (goal - $0) * 0.5 } ?? goal
         head = smoothed
         place(0, smoothed, push: 38.5, radius: 0.2125, follow, dt)
         for (i, s) in Self.stirrers.enumerated() {
             let th = time * s.speed + s.phase
             let swing = V2(sin(s.sinPhase + s.frequency.x * th), sin(s.frequency.y * th))
-            place(i + 1, Self.clamp01(s.centre + tilt * 0.2 + s.amplitude * swing), push: s.push, radius: s.radius, follow, dt)
+            var goal = Self.clamp01(s.centre + tilt * 0.2 + s.amplitude * swing)
+            if turn != 0, i >= 2 {
+                let q = goal * 2 - 1, c = cos(turn), n = sin(turn)
+                goal = V2(q.x * c - q.y * n, q.x * n + q.y * c) * 0.5 + 0.5
+            }
+            place(i + 1, goal, push: s.push, radius: s.radius, follow, dt)
         }
         flow_fluid_step(fluid, dt, blobs, Int32(blobs.count),
                         0.1 + speed * (0.03 + 0.03 * sin(0.376991 * time)),
@@ -77,18 +85,24 @@ final class FlowLight {
 
     // MARK: for the tests
 
-    private let plane = UnsafeMutablePointer<Float>.allocate(capacity: FlowLight.dw * FlowLight.dh)
+    private let planes = UnsafeMutablePointer<Float>.allocate(capacity: 2 * FlowLight.dw * FlowLight.dh)
     private var planeFrame = -1
 
-    /// amount of red light, 162 x 197 places without gaps
-    var red: UnsafeMutablePointer<Float> {
+    /// amount of red and blue light, 162 x 197 places each, without gaps
+    var red: UnsafeMutablePointer<Float> { apart() }
+    var blue: UnsafeMutablePointer<Float> { apart() + Self.dw * Self.dh }
+
+    private func apart() -> UnsafeMutablePointer<Float> {
         if planeFrame != frame {
             planeFrame = frame
-            let q = colour, row = Int(flow_fluid_stride)
+            let q = colour, row = Int(flow_fluid_stride), n = Self.dw * Self.dh
             for y in 0..<Self.dh {
-                for x in 0..<Self.dw { plane[y * Self.dw + x] = q[2 * (y * row + x)] }
+                for x in 0..<Self.dw {
+                    planes[y * Self.dw + x] = q[2 * (y * row + x)]
+                    planes[n + y * Self.dw + x] = q[2 * (y * row + x) + 1]
+                }
             }
         }
-        return plane
+        return planes
     }
 }

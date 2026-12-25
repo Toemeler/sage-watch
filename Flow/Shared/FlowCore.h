@@ -36,18 +36,32 @@ typedef struct FlowPainter FlowPainter;
 FlowPainter *_Nonnull flow_painter_make(void);
 void flow_painter_free(FlowPainter *_Nonnull painter);
 
-/// the colours for 512 amounts of light: ready pixels, and what the glass makes of them (blue, green, red, unused; 0...255)
-void flow_painter_colours(FlowPainter *_Nonnull painter, const uint32_t *_Nonnull pixels, const float *_Nonnull glass);
+/// the colours for 512 amounts of light: ready pixels (blue, green, red, unused)
+void flow_painter_colours(FlowPainter *_Nonnull painter, const uint32_t *_Nonnull pixels);
 
-/// the glass: `index` pixels, the samples of pixel n are first[n]..<first[n + 1]
-void flow_painter_glass(FlowPainter *_Nonnull painter, int pixels, const int32_t *_Nonnull index, const int32_t *_Nonnull first,
-                        const float *_Nonnull x, const float *_Nonnull y, const float *_Nonnull cover, const float *_Nonnull rim);
+typedef struct {
+    float upper, lower;                  // size of the two rows of digits, 1 = awake
+    float upper_middle, lower_middle;    // their middles, in pixels
+    int single;                          // one large number instead of two rows
+    float rim, lens, depth, spread;      // as in FlowGlass
+} FlowDigits;
 
-/// the light behind the glass (into `out`), and what the glass sees of it
-void flow_painter_background(FlowPainter *_Nonnull painter, const float *_Nonnull colour, uint32_t *_Nonnull out);
+/// Where every pixel of the glass looks. `d`, `nx`, `ny`: distance to the edge and its direction, 324 x 394.
+/// The same as FlowGlass.build; `testQuickPicture` compares the two.
+void flow_painter_glass(FlowPainter *_Nonnull painter, const float *_Nonnull d, const float *_Nonnull nx, const float *_Nonnull ny,
+                        FlowDigits digits);
 
-/// the digits, over the background in `out`
-void flow_painter_digits(const FlowPainter *_Nonnull painter, uint32_t *_Nonnull out);
+/// the light behind the glass into `out`; `part` of its brightness (0 = black). The glass always sees all of it.
+void flow_painter_background(FlowPainter *_Nonnull painter, const float *_Nonnull colour, float part, uint32_t *_Nonnull out);
+
+/// what the glass sees: the last background in full light
+const uint32_t *_Nonnull flow_painter_seen(const FlowPainter *_Nonnull painter);
+
+/// the same picture in half and quarter size, for the glass
+void flow_painter_levels(FlowPainter *_Nonnull painter);
+
+/// the digits, over the background in `out`; `ink`: how solid they are (0...1)
+void flow_painter_digits(FlowPainter *_Nonnull painter, float ink, uint32_t *_Nonnull out);
 
 #ifdef __cplusplus
 }

@@ -1,11 +1,11 @@
 #!/bin/bash
 # What the running app costs on the 40 mm watch simulator, seen from the outside: simulator.sh <watch id> <state>
-# state: awake, always-on or editing. The old and the new version are measured one after the other on the same machine;
+# state: awake, always-on, editing or graphics-chip (this version with the processor and with the try-out). The old and the new version are measured one after the other on the same machine;
 # the states run as separate jobs at the same time. Processor time of a Mac, not of a watch.
 set -o pipefail
 W=$1; STATE=$2
 ID=dev.sage.flow.watchkitapp
-BASE=e88c2d3cedb391c5dcf6d4177e36fcce04a81bcd
+BASE=fd4cd57
 HERE="$PWD"; OUT="$HERE/perf-out/sim-$STATE"; METER="$HERE/perf-out/pmeter"; mkdir -p "$OUT"
 FLAGS="COMPILER_INDEX_STORE_ENABLE=NO DEBUG_INFORMATION_FORMAT=dwarf CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO"
 xcrun clang -O2 Perf/pmeter.c -o "$METER"
@@ -21,7 +21,12 @@ build() { # folder: both versions are built at the same time
   (cd "$1" && xcodegen generate --quiet && xcodebuild build-for-testing -project SageFlow.xcodeproj -scheme SageFlowWatch \
     -destination "id=$W" -derivedDataPath build-perf $FLAGS "${MORE[@]}" | xcbeautify --quiet)
 }
-build "$OLD/Flow" > "$OUT/build-before.log" 2>&1 & A=$!
+if [ "$STATE" = graphics-chip ]; then
+  OLD="$HERE/.."   # the same app, drawn by the processor
+  true & A=$!
+else
+  build "$OLD/Flow" > "$OUT/build-before.log" 2>&1 & A=$!
+fi
 build "$HERE" > "$OUT/build-now.log" 2>&1 & B=$!
 wait $A || { cat "$OUT/build-before.log"; exit 1; }
 wait $B || { cat "$OUT/build-now.log"; exit 1; }

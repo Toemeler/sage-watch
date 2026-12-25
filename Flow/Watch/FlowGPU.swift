@@ -3,7 +3,8 @@ import SpriteKit
 import SwiftUI
 
 /// An experiment, only in the test build: the processor calculates the moving light, the graphics chip makes the picture.
-/// watchOS has no Metal for apps, but SpriteKit takes a small program for each pixel (SKShader). Same formulas as FlowCore.c.
+/// watchOS has no Metal for apps, but SpriteKit takes a small program for each pixel (SKShader). Same formulas as FlowCore.c,
+/// except that the soft background behind the glass is five samples here: close, not equal. It is about the cost.
 final class FlowStage: SKScene {
     private static let half: Int32 = 0x5247_6841   // four 16-bit numbers per place
     private let light = FlowLight()
@@ -95,33 +96,19 @@ final class FlowStage: SKScene {
         float d = s.r;
         float l = max(length(s.gb), 0.00001);
         vec2 u = s.gb / l;
-        float reach = 0.25 * (abs(u.x) + abs(u.y));
-        vec3 c = vec3(0.0);
-        float covered = 0.0;
-        if (d < reach) {
-            float lit = clamp((abs(u.y) - 0.34202) / 0.65798, 0.0, 1.0);
-            float count = d > -1.25 ? 6.0 : (d > -3.5 ? 3.0 : 1.0);
-            float wide = 2.0 * reach / count;
-            for (float k = 0.0; k < count; k += 1.0) {
-                float o = (k + 0.5) * wide - reach;
-                float depth = -(d + o);
-                float inside = clamp(0.5 + depth / wide, 0.0, 1.0);
-                if (inside > 0.0) {
-                    float t = clamp(depth / 11.0, 0.0, 1.0);
-                    float shift = 75.0 * (1.0 - sqrt(t * (2.0 - t)));
-                    vec2 at = p + (u * o - shift * s.gb) / points;
-                    vec3 g = colour(at, 0.75);
-                    if (count < 2.0) {
-                        vec2 near = vec2(0.5, 0.5) / points;
-                        g = (g + colour(at + vec2(near.x, 0.0), 0.75) + colour(at - vec2(0.0, near.y), 0.75) + colour(at + vec2(-near.x, near.y), 0.75)) * 0.25;
-                    }
-                    float rim = lit * clamp((1.5 - depth) / wide + 0.5, 0.0, 1.0);
-                    c += mix(g, vec3(1.0), rim) * (inside / count);
-                    covered += inside / count;
-                }
-            }
+        vec3 c = colour(p, 0.25);
+        float soft = max(0.5 * (abs(u.x) + abs(u.y)), 0.0001);
+        float cover = clamp(0.5 - d / soft, 0.0, 1.0);
+        if (cover > 0.0) {
+            float t = clamp(-d / 11.0, 0.0, 1.0);
+            float shift = -75.0 * (1.0 - sqrt(t * (2.0 - t)));
+            float radius = 2.0 * (1.0 - 0.75 * clamp((100.0 - shift - d) / 180.0, 0.0, 1.0) + 0.75 * clamp((shift + d + 80.0) / 89.0, 0.0, 1.0));
+            vec2 at = p + shift * u / points, near = vec2(0.5 * radius) / points;
+            vec3 g = 0.2 * (colour(at, 0.75) + colour(at + vec2(near.x, 0.0), 0.75) + colour(at - vec2(near.x, 0.0), 0.75)
+                + colour(at + vec2(0.0, near.y), 0.75) + colour(at - vec2(0.0, near.y), 0.75));
+            float rim = clamp((d + 1.5) / soft + 0.5, 0.0, 1.0) * clamp((abs(u.y) - 0.34202) / 0.65798, 0.0, 1.0);
+            c = mix(c, mix(g, vec3(1.0), rim), cover);
         }
-        if (covered < 0.999) { c += colour(p, 0.25) * (1.0 - covered); }
         gl_FragColor = vec4(c, 1.0);
     }
     """

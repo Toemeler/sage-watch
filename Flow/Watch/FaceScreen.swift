@@ -14,9 +14,9 @@ struct FaceScreen: View {
     @State private var shrink: CGFloat = 0
     /// 0 = library, 1 = editing
     @State private var edit: CGFloat = 0
+    /// the page that has come to rest, and how far the pages are moved (0 = first page, 1 = second)
     @State private var page: EditPage = .style
-    @State private var pull: CGFloat = 0
-    @State private var crown: Double = 0
+    @State private var place: CGFloat = 0
     @State private var over: Double = 0
     @State private var breathing = false
     @GestureState private var holding = false
@@ -52,14 +52,15 @@ struct FaceScreen: View {
                     }
             }
             if stage != .face {
-                LibraryOverlay(open: openEditor)
+                LibraryOverlay(size: librarySize, lift: -7 * shrink * (1 - edit), open: openEditor)
                     .opacity(Double(min(1, max(0, shrink)) * (1 - edit)))
             }
             if stage == .editing {
-                EditOverlay(page: page, pull: pull, look: driver.look, crown: crown)
+                EditOverlay(place: place, look: driver.look, over: over)
                     .opacity(Double(edit))
-                CrownReader(last: page.count - 1, position: $crown, turned: turned, rested: rested)
+                CrownScroller(count: page.count, start: page.position(in: driver.look), turned: turned, rested: rested)
                     .id(page)
+                PageScroller(moved: swiped, rested: landed)
             }
         }
         .frame(width: 162, height: 197)
@@ -67,15 +68,18 @@ struct FaceScreen: View {
         .onTapGesture {
             if stage == .library { backToFace() }
         }
-        .gesture(hold)
-        .simultaneousGesture(swipe)
+        .simultaneousGesture(hold)
         .onChange(of: holding) { _, now in now ? held() : released() }
     }
 
-    private var face: some View {
-        // library: 100 pt wide, 7 pt higher. editing: 124.94 pt wide, in the middle
+    /// library: 100 pt wide, 7 pt higher. editing: 124.94 pt wide, in the middle
+    private var librarySize: CGFloat {
         let library = 1 + (0.61728 - 1) * shrink
-        let size = library + (0.77124 - library) * edit
+        return library + (0.77124 - library) * edit
+    }
+
+    private var face: some View {
+        let size = librarySize
         let lift = -7 * shrink * (1 - edit)
         return Group {
             if let image = driver.image {
@@ -85,7 +89,7 @@ struct FaceScreen: View {
             }
         }
         .frame(width: 162, height: 197)
-        .clipShape(RoundedRectangle(cornerRadius: stage == .face ? 0 : 28, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: stage == .face ? 0 : 37 - 9 / size, style: .continuous))
         .scaleEffect(breathing ? 0.94 : 1)
         .animation(breathing ? .timingCurve(0.3333, 0, 0.6667, 1, duration: 0.6).repeatForever(autoreverses: true)
                              : .easeOut(duration: 0.2), value: breathing)
@@ -146,9 +150,10 @@ struct FaceScreen: View {
 
     private func openEditor() {
         page = .style
-        crown = page.position(in: driver.look)
+        place = 0
         over = 0
         stage = .editing
+        driver.set(editing: true)
         withAnimation(.easeInOut(duration: 0.3)) { edit = 1 } completion: {
             if stage == .editing { breathing = true }
         }
@@ -159,7 +164,10 @@ struct FaceScreen: View {
         driver.save()
         breathing = false
         withAnimation(.easeInOut(duration: 0.3)) { edit = 0 } completion: {
-            if edit == 0, stage == .editing { stage = .library }
+            if edit == 0, stage == .editing {
+                stage = .library
+                driver.set(editing: false)
+            }
         }
     }
 
@@ -171,6 +179,7 @@ struct FaceScreen: View {
         }
         breathing = false
         stage = .face
+        driver.set(editing: false)
         shrink = 0
         edit = 0
         over = 0
@@ -178,41 +187,20 @@ struct FaceScreen: View {
 
     // MARK: pages
 
-    private var swipe: some Gesture {
-        DragGesture(minimumDistance: 8)
-            .onChanged { value in
-                guard stage == .editing else { return }
-                let x = value.translation.width
-                // the first and last page give way, but come back
-                let stuck = (page == .style && x > 0) || (page == .color && x < 0)
-                pull = stuck ? x * 0.4 : x
-            }
-            .onEnded { value in
-                guard stage == .editing else { return }
-                let x = value.predictedEndTranslation.width
-                var target = page.rawValue
-                if x < -60 { target += 1 }
-                if x > 60 { target -= 1 }
-                go(to: EditPage(rawValue: min(2, max(0, target))) ?? page)
-            }
+    private func swiped(_ now: CGFloat) {
+        guard stage == .editing else { return }
+        place = now
+        if abs(now - now.rounded()) > 0.01 { breathing = false }
     }
 
-    private func go(to next: EditPage) {
-        guard next != page else {
-            withAnimation(.easeOut(duration: 0.25)) { pull = 0 }
-            return
+    private func landed() {
+        guard stage == .editing else { return }
+        let next = EditPage(rawValue: min(2, max(0, Int(place.rounded())))) ?? page
+        if next != page {
+            settle()
+            page = next
         }
-        settle()
-        let step: CGFloat = next.rawValue > page.rawValue ? 1 : -1
-        // same picture, new page: only the rest of the way is animated
-        page = next
-        pull += step * EditOverlay.pageWidth
-        crown = next.position(in: driver.look)
-        withAnimation(.easeOut(duration: 0.25)) { pull = 0 }
-        breathing = false
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-            if stage == .editing { breathing = true }
-        }
+        if edit == 1 { breathing = true }
     }
 
     // MARK: crown
@@ -229,7 +217,7 @@ struct FaceScreen: View {
         guard stage == .editing else { return }
         settle()
         withAnimation(.easeOut(duration: 0.25)) { over = 0 }
-        crown = page.position(in: driver.look)
+        if edit == 1 { breathing = true }
     }
 
     /// always ends on one option
