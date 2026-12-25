@@ -1,13 +1,11 @@
 #!/bin/bash
-# What the running app costs on the 40 mm watch simulator, seen from the outside: simulator.sh <watch id> [short]
-# Three versions, one after the other on the same machine: before (BASE), now (this commit) and, if its branch is there, the
-# proposal for the shared files. Awake is measured twice, to see how much the numbers wander.
-# "short": only before and now, awake and Bearbeiten. Processor time of a Mac, not of a watch.
+# What the running app costs on the 40 mm watch simulator, seen from the outside: simulator.sh <watch id>
+# Before (BASE) and now (this commit), in turns on the same machine, every state twice, to see how much the numbers wander.
+# Processor time of a Mac, not of a watch.
 set -o pipefail
-W=$1; SHORT=$2
+W=$1
 ID=dev.sage.flow.watchkitapp
 BASE=fd4cd57
-PROPOSAL=origin/claude/flow-perf-5076d2-shared-files
 NOW="$PWD"; OUT="$NOW/perf-out/sim"; METER="$NOW/perf-out/pmeter"; mkdir -p "$OUT"
 FLAGS="COMPILER_INDEX_STORE_ENABLE=NO DEBUG_INFORMATION_FORMAT=dwarf CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO"
 xcrun clang -O2 Perf/pmeter.c -o "$METER"
@@ -30,7 +28,6 @@ folder() { [ "$1" = now ] && echo "$NOW" || echo "$NOW/../../flow-$1/Flow"; }
 VERSIONS="before now"
 xcodegen generate --quiet
 copy before "$BASE" || exit 1
-[ "$SHORT" != short ] && copy proposal "$PROPOSAL" && VERSIONS="before now proposal"
 for v in $VERSIONS; do build $v "$(folder $v)" & done; wait
 ls "$OUT"/../build-now/Build/Products >/dev/null || exit 1
 
@@ -39,8 +36,9 @@ measure() { # state, label, process, seconds
   [ -n "$3" ] || { echo "| $1, $2 | not running |" | tee -a "$OUT/states.md"; return; }
   [ -n "$q" ] && extra="$1,_$2,_display_server=$q"
   "$METER" "$4" "$1,_$2=$3" $extra | tee -a "$OUT/states.md"
-  sample "$3" 3 -file "$OUT/sample-$1-$2.txt" >/dev/null 2>&1
+  # the screenshot shows that the app was still in this state
   xcrun simctl io "$W" screenshot "$OUT/$1-$2.png" >/dev/null 2>&1
+  sample "$3" 3 -file "$OUT/sample-$1-$2.txt" >/dev/null 2>&1
 }
 install() { # label
   xcrun simctl terminate "$W" $ID 2>/dev/null
@@ -53,23 +51,23 @@ launch() { # state, label, seconds, arguments
   sleep 8
   measure "$state" "$label" "$pid" "$seconds"
 }
-editor() { # label
+editor() { # label, number
   install "$1"
-  local log="$OUT/uitest-$1.log"
+  local log="$OUT/uitest-$1-$2.log"
   (cd "$(folder $1)" && TEST_RUNNER_FLOW_HOLD=1 exec xcodebuild test-without-building -project SageFlow.xcodeproj -scheme SageFlowWatch \
     -destination "id=$W" -derivedDataPath "$OUT/../build-$1" -only-testing:FlowWatchUITests/PerfUITests > "$log" 2>&1) & local t=$!
   for i in $(seq 180); do grep -q "FLOW editor open" "$log" 2>/dev/null && break; kill -0 $t 2>/dev/null || break; sleep 1; done
   sleep 3
-  measure Bearbeiten "$1" "$(pgrep -f 'SageFlowWatch.app/SageFlowWatch' | head -1)" 20
+  measure "Bearbeiten-$2" "$1" "$(pgrep -f 'SageFlowWatch.app/SageFlowWatch' | head -1)" 20
   xcrun simctl terminate "$W" $ID 2>/dev/null; kill $t 2>/dev/null; wait $t 2>/dev/null
 }
 
 printf "| state, version | processor ms per s | app code | system | wake-ups per s | from deep idle | memory MB |\n|---|---|---|---|---|---|---|\n" > "$OUT/states.md"
 launch warm-up now 3
-for v in $VERSIONS; do launch awake $v 20; done
-for v in $VERSIONS; do launch awake-again $v 20; done
-# one minute change is always inside 60 s
-[ "$SHORT" = short ] || for v in before now; do launch always-on $v 60 -flow.alwaysOn YES; done
-for v in $VERSIONS; do editor $v; done
-for v in $VERSIONS; do launch awake-at-the-end $v 20; done
+for n in 1 2; do
+  for v in $VERSIONS; do launch awake-$n $v 20; done
+  # one minute change is always inside 60 s
+  for v in $VERSIONS; do launch always-on-$n $v 60 -flow.alwaysOn YES; done
+  for v in $VERSIONS; do editor $v $n; done
+done
 cat "$OUT/states.md"

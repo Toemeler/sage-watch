@@ -6,7 +6,7 @@ Nothing here ends up in the normal app. The workflow `flow-perf.yml` runs on bra
 |---|---|---|
 | Picture calculation | `bench.sh`: old and new sources as a Mac program, on the same machine; commit message with `[mac]` | processor ms per frame and per step, and the difference of 56 pictures |
 | The same without a Mac | `bench_linux.sh`: on an ARM Linux machine, ready within a minute; with every push | the same pictures; the times are those of a server chip |
-| Running app | `simulator.sh`: 40 mm watch simulator; commit message with `[sim]`, or `[sim short]` for awake and Bearbeiten only | processor ms per second, wake-ups, memory, display server; awake, always-on, Bearbeiten |
+| Running app | `simulator.sh`: 40 mm watch simulator; commit message with `[sim]` | processor ms per second, wake-ups, memory, display server; awake, always-on, Bearbeiten |
 | Real watch | the app "Flow TEST"; commit message with `[test build]` | processor share, frames per second, milliwatts if the chip reports them, battery per hour |
 
 The old version is always the commit in `BASE` (fd4cd57, the state of flow-face before the faster drawing).
