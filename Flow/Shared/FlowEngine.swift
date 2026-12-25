@@ -6,16 +6,17 @@ final class FlowEngine: @unchecked Sendable {
     /// called on the main thread
     var show: ((CGImage) -> Void)?
 
-    private let queue = DispatchQueue(label: "flow.engine", qos: .userInteractive)
+    private let queue = DispatchQueue(label: "flow.engine", qos: .userInteractive, autoreleaseFrequency: .workItem)
     private let shapes = DispatchQueue(label: "flow.shapes", qos: .utility)
     private let light = FlowLight()
     private let renderer = FlowRenderer()
     private var timer: DispatchSourceTimer?
     private var look = FlowLook()
-    private var push = V2(0, 0)
+    private var wrist: (() -> V2)?
     private var wokeAt: Double?
     private var asleep = false
     private var warm = false
+    private var clock: (second: Double, now: FlowTime, soon: FlowTime)?
 
     private struct Key: Hashable { var time: FlowTime; var style: FlowStyle }
     private let lock = NSLock()
@@ -25,7 +26,8 @@ final class FlowEngine: @unchecked Sendable {
     // MARK: from the main thread
 
     func set(look: FlowLook) { queue.async { self.look = look } }
-    func set(push: V2) { queue.async { self.push = push } }
+    /// asked once per picture, on the queue of the engine: how the wrist pushes the light
+    func set(wrist: (() -> V2)?) { queue.async { self.wrist = wrist } }
 
     /// awake: the light moves
     func run() {
@@ -58,7 +60,6 @@ final class FlowEngine: @unchecked Sendable {
             self.timer?.cancel()
             self.timer = nil
             self.asleep = true
-            self.push = V2(0, 0)
             self.warmUp()
             self.draw(at: date, dimmed: 1, rows: V2(0.95, 0.95))
         }
@@ -81,7 +82,20 @@ final class FlowEngine: @unchecked Sendable {
     }
 
     private func tick() {
-        light.step(wrist: push)
+        #if FLOW_METER
+        if FlowMeter.shared.frozen {
+            if wokeAt == nil, let c = clock, times(Date()).now == c.now { return }
+            wokeAt = nil
+            draw(at: Date(), dimmed: 0, rows: V2(1, 1))
+            return
+        }
+        let began = FlowMeter.thread
+        light.step(wrist: wrist?() ?? V2(0, 0))
+        let lit = FlowMeter.thread
+        defer { FlowMeter.shared.frame(light: lit - began, picture: FlowMeter.thread - lit) }
+        #else
+        light.step(wrist: wrist?() ?? V2(0, 0))
+        #endif
         var dimmed: Float = 0, rows = V2(1, 1)
         if let w = wokeAt {
             let t = Self.now - w
@@ -97,16 +111,23 @@ final class FlowEngine: @unchecked Sendable {
 
     private func draw(at date: Date, dimmed: Float, rows: V2) {
         let look = self.look
-        let shape = field(Key(time: FlowTime(date), style: look.shownStyle))
+        let shape = field(Key(time: times(date).now, style: look.shownStyle))
         let setup = FlowGlass.Setup(rows: rows, rim: 1.5 + 0.5 * dimmed, thinner: look.thinner)
         renderer.draw(light: light, field: shape, look: look, setup: setup, dimmed: dimmed)
         if let image = renderer.image() {
             DispatchQueue.main.async { self.show?(image) }
         }
+    }
+
+    /// Hour and minute, looked up once a second: asking the calendar for every picture costs more than it should.
+    private func times(_ date: Date) -> (second: Double, now: FlowTime, soon: FlowTime) {
+        let second = date.timeIntervalSinceReferenceDate.rounded(.down)
+        if let c = clock, c.second == second { return c }
+        let c = (second: second, now: FlowTime(date), soon: FlowTime(date.addingTimeInterval(8)))
+        clock = c
         // the next minute is ready before it starts
-        let soon = date.addingTimeInterval(8)
-        let next = Key(time: FlowTime(soon), style: look.shownStyle)
-        if next.time != FlowTime(date) { prepare(next) }
+        if c.soon != c.now { prepare(Key(time: c.soon, style: look.shownStyle)) }
+        return c
     }
 
     // MARK: shapes

@@ -366,6 +366,7 @@ void flow_fluid_step(FlowFluid *f, float dt, const FlowBlob *blobs, int count, f
 enum {
     PW = 2 * DW, PH = 2 * DH,
     SHADES = 512,
+    MOST = 16,            // samples of one pixel
     SCALE = 64            // colours seen through the glass are whole numbers, 64 steps per step of the screen
 };
 
@@ -386,7 +387,9 @@ struct FlowPainter {
     Look *looks;
     Edge *edgePixels;
     Sample *samples;
-    int runCount, edgeCount;
+    int runCount, lookCount, edgeCount, sampleCount;
+    int runSpace, lookSpace, edgeSpace, sampleSpace;
+    int next;                           // the pixel that would continue the last run
     int32_t from[DH], to[DH];           // the part of each row of `through` the glass looks at
 };
 
@@ -426,41 +429,64 @@ void flow_painter_colours(FlowPainter *p, const uint32_t *pixels, const float *g
 
 static int16_t part(float x) { return (int16_t)clampf(x * 32768 + 0.5f, 0, 32767); }
 
+typedef struct { float x, y, cover, rim; } Raw;
+
+static void begin(FlowPainter *p) {
+    p->runCount = p->lookCount = p->edgeCount = p->sampleCount = 0;
+    p->next = -1;
+    for (int r = 0; r < DH; r++) { p->from[r] = DW; p->to[r] = 0; }
+}
+
+static void *grown(void *q, int used, int *space, size_t size) {
+    if (used < *space) return q;
+    *space = used + used / 2 + 4096;
+    q = realloc(q, (size_t)*space * size);
+    if (!q) abort();
+    return q;
+}
+
+/// adds one pixel of glass; pixels come in reading order
+static inline void add(FlowPainter *p, int pixel, int count, const Raw *raw) {
+    const int plain = count == 1 && raw->cover >= 0.999f && raw->rim <= 0;
+    float covered = 0;
+    p->samples = grown(p->samples, p->sampleCount + count, &p->sampleSpace, sizeof(Sample));
+    for (int k = 0; k < count; k++) {
+        const float fx = clampf(raw[k].x, 0, DW - 1), fy = clampf(raw[k].y, 0, DH - 1);
+        const int ix = (int)fx < DW - 2 ? (int)fx : DW - 2, iy = (int)fy < DH - 2 ? (int)fy : DH - 2;
+        for (int r = iy; r < iy + 2; r++) {
+            if (ix < p->from[r]) p->from[r] = ix;
+            if (ix + 2 > p->to[r]) p->to[r] = ix + 2;
+        }
+        const uint16_t cell = (uint16_t)(iy * DW + ix);
+        if (plain) {
+            p->looks = grown(p->looks, p->lookCount, &p->lookSpace, sizeof(Look));
+            p->looks[p->lookCount++] = (Look){cell, part(fx - ix), part(fy - iy), 0};
+        } else {
+            p->samples[p->sampleCount++] = (Sample){cell, part(fx - ix), part(fy - iy), part(raw[k].cover), part(raw[k].rim)};
+            covered += raw[k].cover;
+        }
+    }
+    if (!plain) {
+        p->edgePixels = grown(p->edgePixels, p->edgeCount, &p->edgeSpace, sizeof(Edge));
+        p->edgePixels[p->edgeCount++] = (Edge){pixel, (int16_t)count, covered < 0.999f ? part(1 - covered) : 0};
+    } else if (pixel == p->next) {
+        p->runs[p->runCount - 1].count++;
+        p->next++;
+    } else {
+        p->runs = grown(p->runs, p->runCount, &p->runSpace, sizeof(Run));
+        p->runs[p->runCount++] = (Run){pixel, 1};
+        p->next = pixel + 1;
+    }
+}
+
 void flow_painter_glass(FlowPainter *p, int pixels, const int32_t *index, const int32_t *first,
                         const float *x, const float *y, const float *cover, const float *rim) {
-    p->runs = realloc(p->runs, (size_t)(pixels + 1) * sizeof(Run));
-    p->looks = realloc(p->looks, (size_t)(pixels + 1) * sizeof(Look));
-    p->edgePixels = realloc(p->edgePixels, (size_t)(pixels + 1) * sizeof(Edge));
-    p->samples = realloc(p->samples, (size_t)(first[pixels] + 1) * sizeof(Sample));
-    p->runCount = p->edgeCount = 0;
-    for (int r = 0; r < DH; r++) { p->from[r] = DW; p->to[r] = 0; }
-    int looks = 0, samples = 0, last = -2;
+    begin(p);
     for (int n = 0; n < pixels; n++) {
-        const int a = first[n], b = first[n + 1];
-        const int plain = b == a + 1 && cover[a] >= 0.999f && rim[a] <= 0;
-        float covered = 0;
-        for (int k = a; k < b; k++) {
-            const float fx = clampf(x[k], 0, DW - 1), fy = clampf(y[k], 0, DH - 1);
-            const int ix = (int)fx < DW - 2 ? (int)fx : DW - 2, iy = (int)fy < DH - 2 ? (int)fy : DH - 2;
-            for (int r = iy; r < iy + 2; r++) {
-                if (ix < p->from[r]) p->from[r] = ix;
-                if (ix + 2 > p->to[r]) p->to[r] = ix + 2;
-            }
-            const uint16_t cell = (uint16_t)(iy * DW + ix);
-            if (plain) {
-                p->looks[looks++] = (Look){cell, part(fx - ix), part(fy - iy), 0};
-            } else {
-                p->samples[samples++] = (Sample){cell, part(fx - ix), part(fy - iy), part(cover[k]), part(rim[k])};
-                covered += cover[k];
-            }
-        }
-        if (plain) {
-            if (index[n] == last + 1) p->runs[p->runCount - 1].count++;
-            else p->runs[p->runCount++] = (Run){index[n], 1};
-            last = index[n];
-        } else {
-            p->edgePixels[p->edgeCount++] = (Edge){index[n], (int16_t)(b - a), covered < 0.999f ? part(1 - covered) : 0};
-        }
+        Raw raw[MOST];
+        int count = 0;
+        for (int k = first[n]; k < first[n + 1] && count < MOST; k++) raw[count++] = (Raw){x[k], y[k], cover[k], rim[k]};
+        add(p, index[n], count, raw);
     }
 }
 

@@ -27,6 +27,9 @@ final class FlowSession: NSObject, HKWorkoutSessionDelegate {
         #if targetEnvironment(simulator)
         if UserDefaults.standard.bool(forKey: "flow.noWorkout") { return }
         #endif
+        #if FLOW_METER
+        if FlowMeter.shared.withoutWorkout { return }
+        #endif
         guard HKHealthStore.isHealthDataAvailable() else { return }
         if watchdog == nil {
             let t = Timer(timeInterval: 5, repeats: true) { [weak self] _ in self?.keepAlive() }
@@ -59,6 +62,15 @@ final class FlowSession: NSObject, HKWorkoutSessionDelegate {
             }
         }
     }
+
+    #if FLOW_METER
+    /// only in the test build: Apple's own face is measured without our workout session
+    func endForTest() {
+        watchdog?.invalidate()
+        watchdog = nil
+        session?.end()
+    }
+    #endif
 
     private func keepAlive() {
         guard allowed, !recovering, session == nil else { return }

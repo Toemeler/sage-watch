@@ -6,7 +6,7 @@ final class FlowMeter: @unchecked Sendable {
     static let shared = FlowMeter()
 
     /// running totals since the start of the app
-    struct Reading {
+    struct Reading: Codable, Equatable {
         var clock = 0.0             // seconds
         var processor = 0.0         // seconds, all threads
         var energy = 0.0            // joules, as counted by the chip for this app; 0 if the chip does not say
@@ -26,6 +26,11 @@ final class FlowMeter: @unchecked Sendable {
                     frames: a.frames + b.frames, light: a.light + b.light, picture: a.picture + b.picture, memory: max(a.memory, b.memory))
         }
     }
+
+    /// the light stands still, everything else goes on
+    var frozen = false
+    /// no workout session, for the comparison with Apple's face
+    var withoutWorkout = false
 
     private let lock = NSLock()
     private var frames = 0.0, light = 0.0, picture = 0.0

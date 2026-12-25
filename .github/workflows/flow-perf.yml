@@ -72,3 +72,36 @@ jobs:
         with:
           name: simulator-${{ matrix.state }}
           path: Flow/perf-out/sim-*
+
+  test-build:
+    runs-on: macos-26
+    timeout-minutes: 20
+    if: contains(github.event.head_commit.message, '[test build]')
+    defaults:
+      run:
+        working-directory: Flow
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode
+        run: |
+          XC=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          sudo xcode-select -s "$XC"
+      - name: Build the test version (orange sign, counts on the watch only)
+        run: |
+          set -eo pipefail
+          brew install -q xcodegen && xcodegen generate --quiet
+          xcodebuild -project SageFlow.xcodeproj -scheme SageFlow -configuration Release -destination 'generic/platform=iOS' -derivedDataPath build \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} FLOW_NAME="Flow TEST" SWIFT_ACTIVE_COMPILATION_CONDITIONS=FLOW_METER \
+            COMPILER_INDEX_STORE_ENABLE=NO DEBUG_INFORMATION_FORMAT=dwarf CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build | xcbeautify --quiet
+          APP=build/Build/Products/Release-iphoneos/SageFlow.app
+          WATCH="$APP/Watch/SageFlowWatch.app"
+          test -d "$WATCH"
+          python3 ../scripts/check_platform.py "$WATCH/SageFlowWatch"
+          codesign -f -s - --entitlements Watch/Flow.entitlements "$WATCH"
+          codesign -f -s - --entitlements iOS/Flow.entitlements "$APP"
+          mkdir -p out/Payload && cp -R "$APP" out/Payload/
+          (cd out && zip -qry Sage-Flow-TEST.ipa Payload)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Sage-Flow-TEST-${{ github.run_number }}
+          path: Flow/out/Sage-Flow-TEST.ipa

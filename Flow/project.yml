@@ -14,6 +14,8 @@ settings:
     # the picture is calculated on the processor: always optimised, also for the tests
     SWIFT_OPTIMIZATION_LEVEL: "-O"
     GCC_OPTIMIZATION_LEVEL: "3"
+    # the test build has another name, so it cannot be mixed up
+    FLOW_NAME: Sage Flow
     ENABLE_TESTABILITY: YES
     # unsigned build: the IPA is signed again on install
     CODE_SIGNING_ALLOWED: NO
@@ -30,7 +32,7 @@ targets:
     info:
       path: iOS/Info.plist
       properties:
-        CFBundleDisplayName: Sage Flow
+        CFBundleDisplayName: $(FLOW_NAME)
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
@@ -55,7 +57,7 @@ targets:
     info:
       path: Watch/Info.plist
       properties:
-        CFBundleDisplayName: Sage Flow
+        CFBundleDisplayName: $(FLOW_NAME)
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         WKApplication: true

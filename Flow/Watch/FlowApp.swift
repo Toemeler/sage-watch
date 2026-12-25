@@ -7,7 +7,13 @@ struct FlowApp: App {
     @WKApplicationDelegateAdaptor(FlowDelegate.self) private var appDelegate
 
     var body: some Scene {
-        WindowGroup { FaceScreen().modifier(SimulatedAlwaysOn()) }
+        WindowGroup {
+            #if FLOW_METER
+            FaceScreen().modifier(TestSign()).modifier(SimulatedAlwaysOn())
+            #else
+            FaceScreen().modifier(SimulatedAlwaysOn())
+            #endif
+        }
     }
 }
 
