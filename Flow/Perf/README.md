@@ -1,0 +1,24 @@
+# Measuring what Sage Flow costs
+
+Nothing here ends up in the normal app. The workflow `flow-perf.yml` runs on branches named `claude/flow-perf-*`.
+
+| What | How | What it says |
+|---|---|---|
+| Picture calculation | `bench.sh`: old and new sources as a Mac program, on the same machine | processor ms per frame and per step, and the difference of 56 pictures |
+| Running app | `simulator.sh`: 40 mm watch simulator; commit message with `[sim]` | processor ms per second, wake-ups, memory, display server; awake, always-on, Bearbeiten |
+| Real watch | the app "Flow TEST"; commit message with `[test build]` | processor share, frames per second, milliwatts if the chip reports them, battery per hour |
+
+The first two are Mac numbers. They show how much less there is to calculate, not how much battery the watch saves.
+
+## On the watch
+
+"Flow TEST" has the same id as Sage Flow, so it takes its place. It has an orange sign at the top. Everything it counts stays on the watch.
+
+**One minute test.** Tap the orange sign, then "Start". Keep the screen on for one minute (tap it when it dims). The numbers appear by themselves: once with the moving light, once with the light frozen. The difference is what the drawing costs.
+
+**Battery comparison, two runs of at least 4 hours.** Same time of day, same brightness, both with Always On, no charging.
+
+1. Tap the orange sign, then "Sage Flow". Wear the watch as usual. After 4 hours tap the sign, then "Stop".
+2. Tap the orange sign, then "Apple's Flow", and press the crown. Use Apple's Flow in the same colour. After 4 hours open Flow TEST again, tap the sign, then "Stop".
+
+A third run with "Light frozen" shows the workout session without the drawing.
