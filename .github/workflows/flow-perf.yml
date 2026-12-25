@@ -1,0 +1,28 @@
+name: Sage Flow performance
+
+# Measurements only: nothing is built for the watch here and nothing is published.
+on:
+  push:
+    branches: ["claude/flow-perf-*"]
+    paths: ["Flow/Perf/**", "Flow/Shared/**", ".github/workflows/flow-perf.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: flow-perf-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  probe:
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode
+        run: |
+          XC=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          echo "Using $XC"; sudo xcode-select -s "$XC"
+      - name: What the watch SDK and this Mac can do
+        run: bash Flow/Perf/probe.sh
