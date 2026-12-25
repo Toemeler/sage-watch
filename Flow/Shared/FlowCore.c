@@ -811,3 +811,41 @@ void flow_painter_digits(FlowPainter *p, float ink, uint32_t *out) {
     for (int n = 0; n < p->sharp.count; n++) out[p->sharp.pixel[n]] = q[n];
     for (int n = 0; n < p->soft.count; n++) out[p->soft.pixel[n]] = r[n];
 }
+
+// MARK: digit shapes
+
+int flow_nearest(const float *start, const float *way, const float *inverse, int n, float x, float y, float *along, float *squared) {
+    f4 best = all(3e38f), where = all(0);
+    int32x4_t which = vdupq_n_s32(0), number = {0, 1, 2, 3};
+    const f4 px = all(x), py = all(y);
+    int i = 0;
+    for (; i + 4 <= n; i += 4, number = vaddq_s32(number, vdupq_n_s32(4))) {
+        const float32x4x2_t a = vld2q_f32(start + 2 * i), s = vld2q_f32(way + 2 * i);
+        const f4 qx = vsubq_f32(px, a.val[0]), qy = vsubq_f32(py, a.val[1]);
+        const f4 u = clamp(vmulq_f32(vfmaq_f32(vmulq_f32(qx, s.val[0]), qy, s.val[1]), vld1q_f32(inverse + i)), all(0), all(1));
+        const f4 ex = vfmsq_f32(qx, s.val[0], u), ey = vfmsq_f32(qy, s.val[1], u);
+        const f4 e = vfmaq_f32(vmulq_f32(ex, ex), ey, ey);
+        const uint32x4_t closer = vcltq_f32(e, best);
+        best = vbslq_f32(closer, e, best);
+        where = vbslq_f32(closer, u, where);
+        which = vbslq_s32(closer, number, which);
+    }
+    float b[4], w[4];
+    int32_t k[4];
+    vst1q_f32(b, best);
+    vst1q_f32(w, where);
+    vst1q_s32(k, which);
+    int found = k[0];
+    *squared = b[0];
+    *along = w[0];
+    for (int l = 1; l < 4; l++) {
+        // equal distance: the first piece counts, as in a simple loop
+        if (b[l] < *squared || (b[l] == *squared && k[l] < found)) { *squared = b[l]; *along = w[l]; found = k[l]; }
+    }
+    for (; i < n; i++) {
+        const float qx = x - start[2 * i], qy = y - start[2 * i + 1], sx = way[2 * i], sy = way[2 * i + 1];
+        const float u = clampf((qx * sx + qy * sy) * inverse[i], 0, 1), ex = qx - sx * u, ey = qy - sy * u, e = ex * ex + ey * ey;
+        if (e < *squared) { *squared = e; *along = u; found = i; }
+    }
+    return found;
+}

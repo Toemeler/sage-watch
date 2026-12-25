@@ -270,23 +270,12 @@ private struct FlowPath {
     }
 
     @inline(__always) func nearest(_ p: V2) -> Hit {
-        var best = Float.greatestFiniteMagnitude, index = 0, along: Float = 0
+        var best: Float = 0, along: Float = 0
         let n = a.count
-        a.withUnsafeBufferPointer { a in
-            ab.withUnsafeBufferPointer { ab in
-                inverse.withUnsafeBufferPointer { inverse in
-                    for i in 0..<n {
-                        let q = p - a[i], s = ab[i]
-                        let u = max(0, min(1, (q.x * s.x + q.y * s.y) * inverse[i]))
-                        let ex = q.x - s.x * u, ey = q.y - s.y * u
-                        let e = ex * ex + ey * ey
-                        if e < best {
-                            best = e
-                            index = i
-                            along = u
-                        }
-                    }
-                }
+        let index = a.withUnsafeBytes { a in
+            ab.withUnsafeBytes { ab in
+                Int(flow_nearest(a.bindMemory(to: Float.self).baseAddress!, ab.bindMemory(to: Float.self).baseAddress!, inverse, Int32(n),
+                                 p.x, p.y, &along, &best))
             }
         }
         let side = sideA[index] * (1 - along) + sideB[index] * along
