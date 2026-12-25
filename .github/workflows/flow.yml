@@ -5,7 +5,7 @@ name: Build Sage Flow
 on:
   push:
     branches: [flow-face, "claude/flow-perf-*"]
-    paths: ["Flow/**", ".github/workflows/flow.yml"]
+    paths: ["Flow/**", "!Flow/Perf/**", ".github/workflows/flow.yml"]
   workflow_dispatch:
 
 permissions:

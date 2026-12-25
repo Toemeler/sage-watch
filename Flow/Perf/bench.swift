@@ -2,7 +2,7 @@ import Foundation
 
 // Measures the picture calculation by itself, as a small Mac program. The same file is compiled against the old and
 // the new sources, so both are timed the same way on the same machine. Times are processor time of this thread.
-// usage: bench <folder for pictures> <file for the table>
+// usage: bench <folder for pictures> [file for the table of times]
 
 func cpu() -> Double { Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) / 1e6 }
 
@@ -90,6 +90,8 @@ struct Bench {
             for _ in 0..<15 { light.step(speed: 0) }
             try shot("standing-jetblack-I")
         }
+
+        guard CommandLine.arguments.count > 2 else { return }
 
         // MARK: time
         let light = FlowLight(), renderer = FlowRenderer()
