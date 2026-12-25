@@ -15,6 +15,14 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # seconds instead of minutes: finds mistakes in the C code before a Mac is free
+  core:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: clang --version | head -1; clang -O3 -Wall -Wextra -Werror -c Flow/Shared/FlowCore.c -o /tmp/core.o && size /tmp/core.o
+
   picture:
     runs-on: macos-15
     timeout-minutes: 20
