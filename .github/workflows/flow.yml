@@ -4,7 +4,7 @@ name: Build Sage Flow
 # looks at the releases of this repository and must not find this app.
 on:
   push:
-    branches: [flow-face, "claude/flow-perf-*"]
+    branches: [flow-face]
     paths: ["Flow/**", "!Flow/Perf/**", ".github/workflows/flow.yml"]
   workflow_dispatch:
 
@@ -116,6 +116,17 @@ jobs:
           W=$(tail -1 sim.txt)
           xcrun simctl boot "$W" || true
           xcrun simctl bootstatus "$W" -b | tail -2
+          # The simulated iPhone lacks the iPhone half of the app. After a few minutes it therefore orders the watch to delete
+          # ours, in the middle of a test. The service of the watch that carries this out is switched off.
+          sync=$(xcrun simctl spawn "$W" launchctl list | awk '$3 ~ /appconduitd/ {print $3}' | head -1)
+          echo "service: ${sync:-not found}"
+          if [ -n "$sync" ] && xcrun simctl spawn "$W" launchctl bootout "system/$sync"; then
+            echo "off: $(xcrun simctl spawn "$W" launchctl list | grep -c appconduitd || true) left"
+          else
+            (while sleep 1; do pkill -9 -x appconduitd; done) > /dev/null 2>&1 &
+            trap "kill $!" EXIT
+            echo "ended again and again instead"
+          fi
           xcodebuild test -project SageFlow.xcodeproj -scheme SageFlowWatch -destination "id=$W" \
             -derivedDataPath build-watch -resultBundlePath watch.xcresult -retry-tests-on-failure -test-iterations 2 $FAST_FLAGS | xcbeautify
 
