@@ -57,17 +57,21 @@ final class FlowRenderer {
     private var table: FlowTable?
     private var tableLook: FlowLook?
     private var tableDimmed: Float = -1
-    private let ex: [Float], bendX: [Float], ey: [Float], bendY: [Float]
+    /// 1 where the colour fringe moves the light noticeably: there every pixel is calculated by itself
+    private var bent = [UInt8](repeating: 0, count: FlowLight.dw * FlowLight.dh)
 
-    init() {
-        func bend(_ q: Float) -> Float { 5 * max(0, 1 - abs(2 * q - 1)).squareRoot() }
-        let xs = (0..<FlowLight.dw).map { (Float(2 * $0 + 1) + 4) / Float(FlowField.width + 8) }
-        let ys = (0..<FlowLight.dh).map { (Float(2 * $0 + 1) + 4) / Float(FlowField.height + 8) }
-        ex = xs
-        ey = ys
-        bendX = xs.map(bend)
-        bendY = ys.map(bend)
+    /// where a row or column of pixels looks, and how strongly it is bent
+    private struct Axis {
+        var at: [Float], bend: [Float]
+        init(_ places: [Float], size: Int) {
+            at = places.map { ($0 + 4) / Float(size + 8) }
+            bend = at.map { 5 * max(0, 1 - abs(2 * $0 - 1)).squareRoot() }
+        }
     }
+    private let halfX = Axis((0..<FlowLight.dw).map { Float(2 * $0 + 1) }, size: FlowField.width)
+    private let halfY = Axis((0..<FlowLight.dh).map { Float(2 * $0 + 1) }, size: FlowField.height)
+    private let fullX = Axis((0..<FlowField.width).map { Float($0) + 0.5 }, size: FlowField.width)
+    private let fullY = Axis((0..<FlowField.height).map { Float($0) + 0.5 }, size: FlowField.height)
 
     @inline(__always) static func pack(_ c: SIMD4<Float>) -> UInt32 {
         let q = c.clamped(lowerBound: SIMD4(repeating: 0), upperBound: SIMD4(repeating: 255)) + 0.5
@@ -91,54 +95,88 @@ final class FlowRenderer {
             tableDimmed = dimmed
         }
         guard let table else { return }
-        spread(light, table)
-        background(table)
+        spread(light)
+        background(light, table)
         digits(table)
     }
 
-    /// how much light each point of the half-size picture shows, with the soft colour fringe
-    private func spread(_ light: FlowLight, _ table: FlowTable) {
+    /// amount of light at one place (0...511) with the soft colour fringe, and how far the fringe moved it (pixels)
+    @inline(__always) private static func shine(_ red: UnsafeMutablePointer<Float>, _ blue: UnsafeMutablePointer<Float>,
+                                                _ qx: Float, _ bx: Float, _ qy: Float, _ by: Float) -> (Float, Float) {
+        let w = Float(FlowLight.dw), h = Float(FlowLight.dh)
+        let sx = qx * w - 0.5, sy = qy * h - 0.5
+        let r = FlowLight.sample(red, sx, sy), b = FlowLight.sample(blue, sx, sy)
+        let k = 1 - 0.6001 * (r + b)
+        // full light: nothing moves any more
+        if k <= 0 { return (min(1, max(0, r)) * 511, 0) }
+        let half = (r - b) / 2 * min(1, k)
+        let mx = bx * half * w, my = -by * half * h
+        let v = FlowLight.sample(red, sx + mx, sy + my)
+        return (min(1, max(0, v)) * 511, max(abs(mx), abs(my)))
+    }
+
+    /// the light in half size
+    private func spread(_ light: FlowLight) {
         let w = FlowLight.dw, h = FlowLight.dh
         let red = light.red, blue = light.blue
         amount.withUnsafeMutableBufferPointer { amount in
-            through.withUnsafeMutableBufferPointer { through in
-                table.glass.withUnsafeBufferPointer { colours in
-                    for y in 0..<h {
-                        let qy = ey[y], by = bendY[y]
-                        for x in 0..<w {
-                            let qx = ex[x]
-                            let sx = qx * Float(w) - 0.5, sy = qy * Float(h) - 0.5
-                            let r = FlowLight.sample(red, sx, sy), b = FlowLight.sample(blue, sx, sy)
-                            let m = (r + b) / 2
-                            let k = min(1, max(0, 1 - 0.6001 * (r + b)))
-                            let tx = (qx + bendX[x] * (r - m) * k) * Float(w) - 0.5
-                            let ty = (qy + by * (b - m) * k) * Float(h) - 0.5
-                            let v = min(1, max(0, FlowLight.sample(red, tx, ty))) * 511
-                            let i = y * w + x
-                            amount[i] = v
-                            through[i] = colours[Int(v + 0.5)]
-                        }
+            bent.withUnsafeMutableBufferPointer { bent in
+                for y in 0..<h {
+                    let qy = halfY.at[y], by = halfY.bend[y]
+                    for x in 0..<w {
+                        let (v, moved) = Self.shine(red, blue, halfX.at[x], halfX.bend[x], qy, by)
+                        amount[y * w + x] = v
+                        bent[y * w + x] = moved > 0.25 ? 1 : 0
                     }
                 }
             }
         }
     }
 
-    private func background(_ table: FlowTable) {
-        let w = FlowLight.dw, h = FlowLight.dh
+    /// The light in full size, and what the glass sees of it (half size, a little softer).
+    private func background(_ light: FlowLight, _ table: FlowTable) {
+        let w = FlowLight.dw, h = FlowLight.dh, wide = Self.width
+        let red = light.red, blue = light.blue
         out.withUnsafeMutableBufferPointer { out in
-            amount.withUnsafeBufferPointer { amount in
-                table.packed.withUnsafeBufferPointer { packed in
-                    for y in 0..<Self.height {
-                        let near = y / 2, other = min(h - 1, max(0, y % 2 == 0 ? near - 1 : near + 1))
-                        let a = near * w, b = other * w, o = y * Self.width
-                        for x in 0..<w {
-                            let left = max(0, x - 1), right = min(w - 1, x + 1)
-                            let c = 0.75 * amount[a + x] + 0.25 * amount[b + x]
-                            let l = 0.75 * amount[a + left] + 0.25 * amount[b + left]
-                            let r = 0.75 * amount[a + right] + 0.25 * amount[b + right]
-                            out[o + 2 * x] = packed[Int(0.75 * c + 0.25 * l + 0.5)]
-                            out[o + 2 * x + 1] = packed[Int(0.75 * c + 0.25 * r + 0.5)]
+            through.withUnsafeMutableBufferPointer { through in
+                amount.withUnsafeBufferPointer { amount in
+                    bent.withUnsafeBufferPointer { bent in
+                        table.packed.withUnsafeBufferPointer { packed in
+                            table.glass.withUnsafeBufferPointer { colours in
+                                for y in 0..<h {
+                                    let up = max(0, y - 1) * w, here = y * w, down = min(h - 1, y + 1) * w
+                                    for x in 0..<w {
+                                        let left = max(0, x - 1), right = min(w - 1, x + 1)
+                                        let o = 2 * y * wide + 2 * x
+                                        let beside: UInt8 = bent[here + left] | bent[here + right]
+                                        let near: UInt8 = bent[here + x] | beside | bent[up + x] | bent[down + x]
+                                        if near != 0 {
+                                            var sum = SIMD4<Float>(repeating: 0)
+                                            for n in 0..<2 {
+                                                let qy = fullY.at[2 * y + n], by = fullY.bend[2 * y + n]
+                                                for m in 0..<2 {
+                                                    let v = Self.shine(red, blue, fullX.at[2 * x + m], fullX.bend[2 * x + m], qy, by).0
+                                                    let i = Int(v + 0.5)
+                                                    out[o + n * wide + m] = packed[i]
+                                                    sum += colours[i]
+                                                }
+                                            }
+                                            through[here + x] = sum * 0.25
+                                            continue
+                                        }
+                                        let c = amount[here + x]
+                                        through[here + x] = colours[Int(c + 0.5)]
+                                        for n in 0..<2 {
+                                            let next = n == 0 ? up : down
+                                            let q = 0.75 * c + 0.25 * amount[next + x]
+                                            let l = 0.75 * amount[here + left] + 0.25 * amount[next + left]
+                                            let r = 0.75 * amount[here + right] + 0.25 * amount[next + right]
+                                            out[o + n * wide] = packed[Int(0.75 * q + 0.25 * l + 0.5)]
+                                            out[o + n * wide + 1] = packed[Int(0.75 * q + 0.25 * r + 0.5)]
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }

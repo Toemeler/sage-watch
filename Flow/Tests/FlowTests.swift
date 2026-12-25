@@ -162,6 +162,7 @@ final class FlowTests: XCTestCase {
         }
         for step in 1...420 {
             light.step()
+            if [105, 195, 210].contains(step) { try shot("line\(step)", 12, 49, look("jetblack")) }
             if [60, 150, 240, 420].contains(step) {
                 try shot("step\(step)", 22, 36, look("jetblack"))
                 try Data(bytes: light.red, count: FlowLight.dw * FlowLight.dh * 4).write(to: folder.appendingPathComponent("red\(step).f32"))
@@ -184,16 +185,22 @@ final class FlowTests: XCTestCase {
 
         // how long one picture takes on this machine
         let field = FlowField(hour: 22, minute: 36, style: .one), l = look("jetblack")
-        let start = Date()
-        for _ in 0..<60 {
-            light.step()
-            renderer.draw(light: light, field: field, look: l, setup: FlowGlass.Setup(), dimmed: 0)
-            _ = renderer.image()
+        func time(_ rounds: Int, _ work: () -> Void) -> Double {
+            let start = Date()
+            for _ in 0..<rounds { work() }
+            return Date().timeIntervalSince(start) / Double(rounds) * 1000
         }
-        let one = Date().timeIntervalSince(start) / 60 * 1000
+        let step = time(90) { light.step() }
+        let draw = time(90) { renderer.draw(light: light, field: field, look: l, setup: FlowGlass.Setup(), dimmed: 0) }
+        let copy = time(90) { _ = renderer.image() }
+        var thin: Float = 0
+        let glass = time(30) {
+            thin += 0.01
+            renderer.draw(light: light, field: field, look: l, setup: FlowGlass.Setup(thinner: thin), dimmed: 0)
+        }
         let begin = Date()
         _ = FlowField(hour: 14, minute: 58, style: .two)
         let shape = Date().timeIntervalSince(begin) * 1000
-        try "picture \(one) ms, shapes \(shape) ms\n".write(to: folder.appendingPathComponent("speed.txt"), atomically: true, encoding: .utf8)
+        try "light \(step) ms, draw \(draw) ms, image \(copy) ms, draw with new glass \(glass) ms, shapes \(shape) ms\n".write(to: folder.appendingPathComponent("speed.txt"), atomically: true, encoding: .utf8)
     }
 }
