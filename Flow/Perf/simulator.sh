@@ -1,10 +1,10 @@
 #!/bin/bash
-# What the running app costs on the 40 mm watch simulator, seen from the outside: simulator.sh <watch id> [gpu]
+# What the running app costs on the 40 mm watch simulator, seen from the outside: simulator.sh <watch id> [short]
 # Three versions, one after the other on the same machine: before (BASE), now (this commit) and, if its branch is there, the
 # proposal for the shared files. Awake is measured twice, to see how much the numbers wander.
-# With "gpu" also the try-out that lets the graphics chip make the picture. Processor time of a Mac, not of a watch.
+# "short": only before and now, awake and Bearbeiten. Processor time of a Mac, not of a watch.
 set -o pipefail
-W=$1; GPU=$2
+W=$1; SHORT=$2
 ID=dev.sage.flow.watchkitapp
 BASE=fd4cd57
 PROPOSAL=origin/claude/flow-perf-5076d2-shared-files
@@ -30,7 +30,7 @@ folder() { [ "$1" = now ] && echo "$NOW" || echo "$NOW/../../flow-$1/Flow"; }
 VERSIONS="before now"
 xcodegen generate --quiet
 copy before "$BASE" || exit 1
-copy proposal "$PROPOSAL" && VERSIONS="before now proposal"
+[ "$SHORT" != short ] && copy proposal "$PROPOSAL" && VERSIONS="before now proposal"
 for v in $VERSIONS; do build $v "$(folder $v)" & done; wait
 ls "$OUT"/../build-now/Build/Products >/dev/null || exit 1
 
@@ -69,12 +69,7 @@ launch warm-up now 3
 for v in $VERSIONS; do launch awake $v 20; done
 for v in $VERSIONS; do launch awake-again $v 20; done
 # one minute change is always inside 60 s
-for v in before now; do launch always-on $v 60 -flow.alwaysOn YES; done
+[ "$SHORT" = short ] || for v in before now; do launch always-on $v 60 -flow.alwaysOn YES; done
 for v in $VERSIONS; do editor $v; done
-if [ "$GPU" = gpu ]; then
-  build test "$NOW" SWIFT_ACTIVE_COMPILATION_CONDITIONS="DEBUG FLOW_METER" && {
-    launch drawn-by-processor test 20
-    launch drawn-by-graphics-chip test 20 -flow.gpu YES
-  }
-fi
+for v in $VERSIONS; do launch awake-at-the-end $v 20; done
 cat "$OUT/states.md"

@@ -26,6 +26,8 @@ final class FlowEngine: @unchecked Sendable {
     private let lock = NSLock()
     private var fields: [Key: FlowField] = [:]
     private var order: [Key] = []
+    /// the newest picture, until the main thread takes it
+    private var ready: CGImage?
 
     // MARK: from the main thread
 
@@ -139,8 +141,22 @@ final class FlowEngine: @unchecked Sendable {
         let shape = field(Key(time: times(date).now, style: look.shownStyle))
         let setup = FlowGlass.Setup(rows: rows, rim: 1.5 + 0.5 * dimmed)
         renderer.draw(light: light, field: shape, look: look, setup: setup, dimmed: dimmed)
-        if let image = renderer.image() {
-            DispatchQueue.main.async { self.show?(image) }
+        if let image = renderer.image() { hand(over: image) }
+    }
+
+    /// If the main thread is busy for a while, it then gets only the newest picture, not all that came in between.
+    private func hand(over image: CGImage) {
+        lock.lock()
+        let asked = ready != nil
+        ready = image
+        lock.unlock()
+        guard !asked else { return }
+        DispatchQueue.main.async {
+            self.lock.lock()
+            let newest = self.ready
+            self.ready = nil
+            self.lock.unlock()
+            if let newest { self.show?(newest) }
         }
     }
 

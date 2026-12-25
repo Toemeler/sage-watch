@@ -64,7 +64,7 @@ jobs:
   simulator:
     runs-on: macos-15
     timeout-minutes: 40
-    if: contains(github.event.head_commit.message, '[sim]')
+    if: contains(github.event.head_commit.message, '[sim')
     defaults:
       run:
         working-directory: Flow
@@ -85,7 +85,7 @@ jobs:
           xcrun simctl bootstatus "$W" -b | tail -2
           wait $B
       - name: Old and new version, one after the other
-        run: bash Perf/simulator.sh "$W" ${{ contains(github.event.head_commit.message, '[gpu]') && 'gpu' || '' }}
+        run: bash Perf/simulator.sh "$W" ${{ contains(github.event.head_commit.message, '[sim short]') && 'short' || '' }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
