@@ -117,16 +117,9 @@ jobs:
           xcrun simctl boot "$W" || true
           xcrun simctl bootstatus "$W" -b | tail -2
           # The simulated iPhone lacks the iPhone half of the app. After a few minutes it therefore orders the watch to delete
-          # ours, in the middle of a test. The service of the watch that carries this out is switched off.
-          sync=$(xcrun simctl spawn "$W" launchctl list | awk '$3 ~ /appconduitd/ {print $3}' | head -1)
-          echo "service: ${sync:-not found}"
-          if [ -n "$sync" ] && xcrun simctl spawn "$W" launchctl bootout "system/$sync"; then
-            echo "off: $(xcrun simctl spawn "$W" launchctl list | grep -c appconduitd || true) left"
-          else
-            (while sleep 1; do pkill -9 -x appconduitd; done) > /dev/null 2>&1 &
-            trap "kill $!" EXIT
-            echo "ended again and again instead"
-          fi
+          # ours, in the middle of a test. The service that passes this on is ended whenever it appears.
+          (while sleep 1; do pkill -9 -x appconduitd || true; done) > /dev/null 2>&1 &
+          trap "kill $! 2> /dev/null || true" EXIT
           xcodebuild test -project SageFlow.xcodeproj -scheme SageFlowWatch -destination "id=$W" \
             -derivedDataPath build-watch -resultBundlePath watch.xcresult -retry-tests-on-failure -test-iterations 2 $FAST_FLAGS | xcbeautify
 

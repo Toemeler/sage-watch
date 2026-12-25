@@ -117,6 +117,17 @@ final class FlowWatchUITests: XCTestCase {
         note.name = "crown"
         note.lifetime = .keepAlways
         add(note)
+        leaveEditor()
+    }
+
+    /// In the editor the face breathes without end, and the next test would wait a minute for it to stop.
+    private func leaveEditor() {
+        app.press(forDuration: 1.2)
+        XCTAssertTrue(app.buttons["Bearbeiten"].waitForExistence(timeout: 5), "holding leaves the editor")
+        sleep(1)
+        app.tap()
+        sleep(1)
+        XCTAssertFalse(app.buttons["Bearbeiten"].exists, "a tap goes back to the face")
     }
 
     /// what was chosen is still there after a restart
@@ -131,5 +142,6 @@ final class FlowWatchUITests: XCTestCase {
         edit.tap()
         XCTAssertTrue(text("II"), "the saved style is selected")
         XCTAssertTrue(text("III"), "the saved colour is selected")
+        leaveEditor()
     }
 }
