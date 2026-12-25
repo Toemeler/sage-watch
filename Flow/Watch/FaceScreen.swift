@@ -81,13 +81,7 @@ struct FaceScreen: View {
     private var face: some View {
         let size = librarySize
         let lift = -7 * shrink * (1 - edit)
-        return Group {
-            if let image = driver.image {
-                Image(decorative: image, scale: 2)
-            } else {
-                Color.black
-            }
-        }
+        return FlowPicture(screen: driver.screen)
         .frame(width: 162, height: 197)
         .clipShape(RoundedRectangle(cornerRadius: stage == .face ? 0 : 37 - 9 / size, style: .continuous))
         .scaleEffect(breathing ? 0.94 : 1)

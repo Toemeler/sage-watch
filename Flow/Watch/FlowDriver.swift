@@ -2,10 +2,28 @@ import CoreMotion
 import SwiftUI
 import WatchKit
 
+/// The newest picture. Only FlowPicture watches it, so a new picture does not rebuild the whole screen 30 times a second.
+@MainActor
+final class FlowScreen: ObservableObject {
+    @Published fileprivate(set) var image: CGImage?
+}
+
+struct FlowPicture: View {
+    @ObservedObject var screen: FlowScreen
+
+    var body: some View {
+        if let image = screen.image {
+            Image(decorative: image, scale: 2)
+        } else {
+            Color.black
+        }
+    }
+}
+
 /// Connects the engine to the screen, the wrist and the saved options.
 @MainActor
 final class FlowDriver: ObservableObject {
-    @Published private(set) var image: CGImage?
+    let screen = FlowScreen()
     @Published var look: FlowLook { didSet { if look != oldValue { engine.set(look: look) } } }
 
     private let engine = FlowEngine()
@@ -22,8 +40,8 @@ final class FlowDriver: ObservableObject {
         look = FlowLook(style: style, nextStyle: style, styleBlend: 0, cover: d.bool(forKey: Saved.cover) ? 1 : 0,
                         color: color, nextColor: color, colorBlend: 0)
         engine.set(look: look)
-        engine.show = { [weak self] picture in
-            MainActor.assumeIsolated { self?.image = picture }
+        engine.show = { [screen] picture in
+            MainActor.assumeIsolated { screen.image = picture }
         }
     }
 
