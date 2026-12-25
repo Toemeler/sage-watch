@@ -125,14 +125,19 @@ final class FlowRenderer {
     }
 
     private func turnPage() {
-        if page.free { return }
-        if let next = pages.first(where: \.free) {
-            page = next
-        } else {
-            page = FlowPage()
-            pages.append(page)
+        if !page.free {
+            if let next = pages.first(where: \.free) {
+                page = next
+            } else {
+                page = FlowPage()
+                pages.append(page)
+            }
         }
+        // normally three are enough; after a hold-up the others give their memory back (0.5 MB each)
+        if pages.count > 4 { pages.removeAll { $0 !== page && $0.free } }
     }
+
+    var pageCount: Int { pages.count }
 
     /// what is behind the digits: off or always-on makes it dark, but the glass still sees the full light
     func background(_ light: FlowLight, part: Float) { flow_painter_background(painter, light.colour, part, page.pixels) }
