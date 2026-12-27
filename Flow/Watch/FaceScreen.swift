@@ -17,6 +17,8 @@ struct FaceScreen: View {
     /// how far the crown is past the first or last colour (0...1)
     @State private var over: Double = 0
     @State private var breathing = false
+    /// the editor is built while the library stands still, so that opening it does not hold up the picture
+    @State private var prepared = false
     @GestureState private var holding = false
 
     var body: some View {
@@ -53,9 +55,12 @@ struct FaceScreen: View {
                 LibraryOverlay(size: librarySize, lift: -7 * shrink * (1 - edit), open: openEditor)
                     .opacity(Double(min(1, max(0, shrink)) * (1 - edit)))
             }
-            if stage == .editing {
+            if stage == .editing || (stage == .library && prepared) {
                 EditOverlay(position: driver.look.colorPosition, over: over)
                     .opacity(Double(edit))
+                    .accessibilityHidden(stage != .editing)
+            }
+            if stage == .editing {
                 CrownScroller(count: FlowColor.all.count, start: driver.look.colorPosition, turned: turned, rested: rested)
                 // only the crown moves the colours, not a finger
                 Color.clear.contentShape(Rectangle())
@@ -118,7 +123,7 @@ struct FaceScreen: View {
         switch stage {
         case .face:
             stage = .library
-            withAnimation(.easeOut(duration: 0.25)) { shrink = 1.14 }
+            withAnimation(.easeOut(duration: 0.25)) { shrink = 1.14 } completion: { prepared = stage != .face }
         case .library:
             break
         case .editing:
@@ -135,7 +140,10 @@ struct FaceScreen: View {
 
     private func backToFace() {
         withAnimation(.easeInOut(duration: 0.3)) { shrink = 0 } completion: {
-            if shrink == 0 { stage = .face }
+            if shrink == 0 {
+                stage = .face
+                prepared = false
+            }
         }
     }
 
@@ -149,7 +157,7 @@ struct FaceScreen: View {
     }
 
     private func closeEditor() {
-        settle()
+        driver.settle()
         driver.save()
         breathing = false
         withAnimation(.easeInOut(duration: 0.3)) { edit = 0 } completion: {
@@ -163,10 +171,11 @@ struct FaceScreen: View {
     /// the wrist went down: always-on shows the plain face
     private func closeAtOnce() {
         if stage == .editing {
-            settle()
+            driver.settle()
             driver.save()
         }
         breathing = false
+        prepared = false
         stage = .face
         driver.set(editing: false)
         shrink = 0
@@ -181,18 +190,13 @@ struct FaceScreen: View {
         breathing = false
         let last = Double(FlowColor.all.count - 1)
         over = min(1, max(0, max(-offset, offset - last)))
-        driver.look.colorPosition = min(last, max(0, offset))
+        driver.turn(to: min(last, max(0, offset)))
     }
 
     private func rested() {
         guard stage == .editing else { return }
-        settle()
+        driver.rest()
         withAnimation(.easeOut(duration: 0.25)) { over = 0 }
         if edit == 1 { breathing = true }
-    }
-
-    /// always ends on one colour
-    private func settle() {
-        driver.look.colorPosition = driver.look.colorPosition.rounded()
     }
 }

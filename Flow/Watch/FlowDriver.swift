@@ -36,6 +36,8 @@ final class FlowDriver: ObservableObject {
 
     private let engine = FlowEngine()
     private let motion = CMMotionManager()
+    /// how the crown moves the colours; follows it from picture to picture
+    private var glide = FlowGlide(0)
 
     private enum Saved {
         static let color = "flow.color"
@@ -47,9 +49,11 @@ final class FlowDriver: ObservableObject {
         saved.nextColor = saved.color
         look = saved
         engine.set(look: saved)
-        engine.show = { [screen] picture in
+        glide = FlowGlide(saved.colorPosition)
+        engine.show = { [weak self, screen] picture in
             MainActor.assumeIsolated {
                 screen.image = picture
+                self?.follow()
                 #if targetEnvironment(simulator)
                 FlowSmooth.shared.picture()
                 #endif
@@ -78,6 +82,28 @@ final class FlowDriver: ObservableObject {
         #if targetEnvironment(simulator)
         if editing { FlowSmooth.shared.opened(at: look.colorPosition) }
         #endif
+    }
+
+    // MARK: crown
+
+    func turn(to position: Double) {
+        glide.move(to: position)
+        look.colorPosition = glide.place
+    }
+
+    /// always ends on one colour
+    func rest() { turn(to: glide.goal.rounded()) }
+
+    /// the same, at once
+    func settle() {
+        glide = FlowGlide(glide.goal.rounded())
+        look.colorPosition = glide.place
+    }
+
+    private func follow() {
+        guard glide.moving else { return }
+        glide.tick()
+        look.colorPosition = glide.place
     }
 
     func save() {

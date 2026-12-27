@@ -306,6 +306,39 @@ final class FlowTests: XCTestCase {
         XCTAssertEqual(FlowCurve.rows(3).y, 1, accuracy: 0.003)
     }
 
+    /// the crown's own movement is shown as it is, its last bit to a colour as a short glide
+    func testColourGlidesToRest() {
+        var g = FlowGlide(4)
+        for i in 1...20 {
+            g.move(to: 4 + 0.043 * Double(i))
+            XCTAssertFalse(g.moving, "no delay while the crown turns")
+        }
+        var places = [g.place]
+        g.move(to: 5)
+        while g.moving {
+            places.append(g.place)
+            g.tick()
+        }
+        places.append(g.place)
+        XCTAssertEqual(g.place, 5)
+        XCTAssertGreaterThan(places.count, 5)
+        XCTAssertLessThan(places.count, 14, "half a second at the most")
+        for (a, b) in zip(places, places.dropFirst()) {
+            XCTAssertGreaterThanOrEqual(b, a, "never back")
+            XCTAssertLessThan(b - a, 0.06, "never a jump")
+        }
+
+        // spun fast: it starts softly and then follows without delay
+        var fast = FlowGlide(0), last = 0.0
+        for i in 1...40 {
+            fast.move(to: 0.3 * Double(i))
+            XCTAssertGreaterThanOrEqual(fast.place, last)
+            last = fast.place
+            fast.tick()
+        }
+        XCTAssertEqual(fast.place, 12, accuracy: 0.001)
+    }
+
     func testWristCalmsDown() {
         var w = FlowWrist()
         for i in 0..<60 { w.add(x: i % 2 == 0 ? 0.4 : -0.1, y: 0.2) }

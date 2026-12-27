@@ -166,13 +166,15 @@ final class FlowWatchUITests: XCTestCase {
 
     /// measures; the numbers of a simulator say little about the watch, but a real hold-up shows
     func testMovesWithoutHitches() {
+        continueAfterFailure = true
         launch(["-flow.color", "jetblack", "-flow.smooth", "YES"])
         openLibrary()
-        for delta: CGFloat in [0.5, -0.5] {
+        for (delta, colour) in [(0.5, "I"), (-0.5, "DIAMANTSCHWARZ")] {
             openEditor()
             sleep(2)
             turn(delta)
-            sleep(2)
+            sleep(3)
+            XCTAssertTrue(editor().contains(colour), "the crown works every time the editor is opened: \(editor())")
             leaveEditor()
         }
         leaveLibrary()
