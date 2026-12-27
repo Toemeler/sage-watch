@@ -20,7 +20,10 @@ private struct PhoneScreen: View {
     var body: some View {
         ScrollView { content }
             .preferredColorScheme(.dark)
-            .onAppear { preview.run() }
+            .onAppear {
+                preview.run()
+                inbox.ask()
+            }
             .onChange(of: phase) { _, now in
                 now == .active ? preview.run() : preview.pause()
                 if now == .active { inbox.ask() }

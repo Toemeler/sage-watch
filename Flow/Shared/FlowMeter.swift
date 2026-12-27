@@ -18,3 +18,15 @@ enum FlowMeter {
         return ok == KERN_SUCCESS ? Int((Double(info.phys_footprint) / 1_048_576).rounded()) : 0
     }
 }
+
+extension FlowLogFile {
+    /// a folder that is not part of any backup: the log stays on the watch and the iPhone
+    static func place(_ name: String) -> URL {
+        var folder = URL.applicationSupportDirectory.appending(path: "Akku", directoryHint: .isDirectory)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? folder.setResourceValues(values)
+        return folder.appending(path: name)
+    }
+}

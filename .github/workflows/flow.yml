@@ -123,7 +123,7 @@ jobs:
           xcodebuild test -project SageFlow.xcodeproj -scheme SageFlowWatch -destination "id=$W" \
             -derivedDataPath build-watch -resultBundlePath watch.xcresult -retry-tests-on-failure -test-iterations 2 $FAST_FLAGS | xcbeautify
           # the battery log of the simulator: sums only
-          python3 Perf/check_log.py "$(xcrun simctl get_app_container "$W" dev.sage.flow.watchkitapp data)/Documents/flow-log.csv"
+          python3 Perf/check_log.py "$(xcrun simctl get_app_container "$W" dev.sage.flow.watchkitapp data)/Library/Application Support/Akku/flow-log.csv"
 
       - name: Collect screenshots
         if: always()

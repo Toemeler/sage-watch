@@ -8,7 +8,7 @@ final class FlowLogger: NSObject {
 
     var pictures: () -> Int = { 0 }
 
-    private let file = FlowLogFile(url: URL.documentsDirectory.appending(path: "flow-log.csv"), limit: 1_000_000)
+    private let file = FlowLogFile(url: FlowLogFile.place("flow-log.csv"), limit: 1_000_000)
     private lazy var recorder = FlowRecorder(file: file, build: Int(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? 0,
                                              clock: { FlowMeter.clock }, read: { [unowned self] in self.reading })
     private var running = false

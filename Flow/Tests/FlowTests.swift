@@ -285,6 +285,14 @@ final class FlowTests: XCTestCase {
         XCTAssertLessThan(length(w.push), 0.05)
     }
 
+    func testLogStaysOutOfBackups() throws {
+        let folder = FlowLogFile.place("test.csv").deletingLastPathComponent()
+        XCTAssertEqual(try folder.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+        XCTAssertGreaterThan(FlowMeter.processor, 0)
+        XCTAssertGreaterThan(FlowMeter.memory, 1)
+        XCTAssertGreaterThan(FlowMeter.clock, 0)
+    }
+
     // MARK: pictures to look at
 
     /// the battery part of the iPhone app, with made-up numbers

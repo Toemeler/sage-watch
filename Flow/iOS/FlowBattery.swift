@@ -23,13 +23,13 @@ struct FlowBattery: View {
                 }
                 Divider()
                 if s.background.hours >= 0.1 {
-                    row("Sage Flow im Hintergrund", s.background, s.background.perHour)
-                    note("Die Trainingssitzung läuft dabei weiter.")
+                    row("Im Hintergrund", s.background, s.background.perHour)
+                    note("Sage Flow ist nicht zu sehen, die Trainingssitzung läuft aber weiter.")
                 }
                 row("Ohne Sage Flow", s.without, s.without.perHour)
-                note("Welches Zifferblatt dann lief, weiß die App nicht.")
+                note("Zählt nur, wenn Sage Flow ganz beendet ist. Welches Zifferblatt dann lief, weiß die App nicht.")
                 Divider()
-                note("Zeiten am Ladegerät zählen nicht. „ca.“ ist geschätzt.")
+                note("Zeiten am Ladegerät zählen nicht. Werte mit ca. sind geschätzt.")
                 ShareLink(item: file) {
                     Label("Protokoll teilen", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity)
                 }
