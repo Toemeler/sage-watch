@@ -28,6 +28,25 @@ func look(_ color: String, _ style: FlowStyle = .one, cover: Float = 0) -> FlowL
     return FlowLook(style: style, nextStyle: style, styleBlend: 0, cover: cover, color: c, nextColor: c, colorBlend: 0)
 }
 
+/// Made-up digits, rings out of curves, in the form of the app's exact outlines: those take another way than the stand-in
+/// digits, and the watch only ever goes that way.
+func rings() -> FlowOutlines {
+    func ring(_ rx: Double, _ ry: Double, _ turn: Double) -> [[[Double]]] {
+        (0..<8).map { (i: Int) -> [[Double]] in
+            let a = turn * Double(i) * Double.pi / 4, b = turn * Double(i + 1) * Double.pi / 4
+            let k = 4.0 / 3.0 * tan((b - a) / 4)
+            let points: [[Double]] = [[cos(a), sin(a)], [cos(a) - k * sin(a), sin(a) + k * cos(a)], [cos(b) + k * sin(b), sin(b) - k * cos(b)], [cos(b), sin(b)]]
+            return points.map { (p: [Double]) -> [Double] in [0.3 + rx * p[0], -0.4 + ry * p[1]] }
+        }
+    }
+    let left: [String: Any] = ["g": "o", "x": 14], right: [String: Any] = ["g": "o", "x": 84]
+    let large: [String: Any] = ["g": "o", "s": 200, "x": 20, "y": 170]
+    let rows = [[[String: Any]]](repeating: [left, right], count: 60), hours = [[[String: Any]]](repeating: [large], count: 24)
+    let file: [String: Any] = ["size": 110, "base": [92, 184], "glyphs": ["o": [ring(0.29, 0.39, 1), ring(0.15, 0.25, -1)]],
+                               "rows": ["1": rows, "2": rows], "hours": ["1": hours, "2": hours]]
+    return FlowOutlines(try! JSONSerialization.data(withJSONObject: file))!
+}
+
 @main
 struct Bench {
     static func main() throws {
@@ -119,6 +138,10 @@ struct Bench {
         var m = 0
         time("new digit shapes I", blocks: 6, each: 1) { m += 7; _ = FlowField(hour: 13, minute: m, style: .one) }
         time("new digit shapes II", blocks: 6, each: 1) { m += 1; _ = FlowField(hour: 13, minute: m, style: .two) }
+        let exact = rings(), ring = FlowField(hour: 13, minute: 1, style: .one, outlines: exact)
+        let inside = (0..<FlowField.width * FlowField.height).filter { ring.d[$0] < 0 }.count
+        precondition(inside > 10_000 && inside < 60_000, "the rings are not where they belong: \(inside)")
+        time("NEW DIGITS as in the app, exact outlines", blocks: 12, each: 5) { _ = FlowField(hour: 13, minute: 1, style: .one, outlines: exact) }
         // one whole lap of the light: everything the engine does for a frame
         let l = look("jetblack")
         time("WHOLE FRAME (one 12 s lap)", blocks: 3, each: 360) {
