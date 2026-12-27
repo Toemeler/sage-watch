@@ -255,6 +255,23 @@ final class FlowTests: XCTestCase {
         }
     }
 
+    /// the shadow of the small time reaches 14 points far: until there the distance has no jump, or there would be dark boxes
+    func testDistanceReachesFar() {
+        let w = FlowField.width, h = FlowField.height
+        for (hour, minute, style) in [(10, 57, FlowStyle.one), (23, 46, .two), (10, 0, .one)] {
+            let f = FlowField(hour: hour, minute: minute, style: style)
+            var worst: Float = 0
+            for y in 0..<(h - 1) {
+                for x in 0..<(w - 1) {
+                    let i = y * w + x, here = f.d[i], right = f.d[i + 1], down = f.d[i + w]
+                    if min(here, right) < 14 { worst = max(worst, abs(here - right)) }
+                    if min(here, down) < 14 { worst = max(worst, abs(here - down)) }
+                }
+            }
+            XCTAssertLessThan(worst, 1.5, "\(hour):\(minute)")
+        }
+    }
+
     func testDigitsStayOnScreenAndApart() {
         for style in FlowStyle.allCases {
             for minute in 0..<60 {

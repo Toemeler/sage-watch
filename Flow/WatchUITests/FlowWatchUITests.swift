@@ -276,7 +276,7 @@ final class FlowWatchUITests: XCTestCase {
         expect(lamp: "unbekannt")
     }
 
-    /// how far a turn of the crown goes in the light mode, for the feel of it: only measured
+    /// how far a turn of the crown goes in the light mode, for the feel of it
     func testCrownInTheLightMode() {
         continueAfterFailure = true
         launch(["-flow.lamp", "answers", "-flow.away", "60", "-flow.smooth", "YES"])
@@ -288,9 +288,10 @@ final class FlowWatchUITests: XCTestCase {
         for delta in [-0.25, -0.25, -0.5, 1, -1] {
             XCUIDevice.shared.rotateDigitalCrown(delta: delta)
             sleep(2)
+            // a quarter of a turn: 7 % when it is calm, 30 % when it is fast
+            if said.isEmpty { XCTAssertTrue((35...68).contains(level()), "from 70 % to \(level()) %") }
             said.append("\(delta) turns: \(level()) %")
         }
-        XCTAssertNotEqual(said.first, "-0.25 turns: 70 %")
         note("crown-steps", (said + [app.staticTexts["smooth"].label]).joined(separator: "\n"))
     }
 

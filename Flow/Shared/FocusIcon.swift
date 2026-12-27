@@ -66,7 +66,7 @@ struct ShowFocusIcon: SetFocusFilterIntent {
 
     static func suggestedFocusFilters(for context: FocusFilterSuggestionContext) async -> [ShowFocusIcon] {
         [FocusIcon.moon, .work].map { icon in
-            var filter = ShowFocusIcon()
+            let filter = ShowFocusIcon()
             filter.icon = icon
             return filter
         }

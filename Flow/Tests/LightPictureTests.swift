@@ -127,13 +127,15 @@ final class LightPictureTests: XCTestCase {
         }
 
         let on = try await ready(on: true, level: 70, tint: LampPreset.start[0].tint)
-        var t = LightMode.now
+        // the original moves in steps of 1/240 s, and it begins exactly when it is touched
+        func steps(_ n: Int) -> Double { Double(n) / 240 }
         on.open()
-        for (name, later) in [("open04", 0.04), ("open10", 0.1), ("open24", 0.24), ("open32", 0.32), ("settled", 3)] { try shot(name, on, at: t + later) }
+        var t = on.motion.open.from
+        for (name, later) in [("open04", 10), ("open10", 24), ("open24", 58), ("open32", 77), ("settled", 720)] { try shot(name, on, at: t + steps(later)) }
         try await wait("there") { on.motion.seen.at(LightMode.now) == 1 && on.motion.level.at(LightMode.now) == 0.7 }
-        t = LightMode.now
         on.toggle()
-        try shot("toggle", on, at: t + 0.12)
+        t = on.motion.lit.from
+        try shot("toggle", on, at: t + steps(29))
         try await wait("still") { on.motion.lit.at(LightMode.now) == 0 && on.motion.knob.at(LightMode.now) == 0 && on.motion.shine.at(LightMode.now) == 0 }
         try shot("off", on, at: LightMode.now)
         on.close()
@@ -142,16 +144,16 @@ final class LightPictureTests: XCTestCase {
         blue.open()
         try await wait("there") { blue.motion.seen.at(LightMode.now) == 1 && blue.motion.dots[4].seen.at(LightMode.now) == 1 }
         try shot("blue", blue, at: LightMode.now)
-        t = LightMode.now
         blue.close()
-        try shot("close", blue, at: t + 0.09)
-        try shot("close2", blue, at: t + 0.3)
+        t = blue.motion.seen.from
+        try shot("close", blue, at: t + steps(22))
+        try shot("close2", blue, at: t + steps(72))
 
         let new = try await ready(on: false, level: 70, tint: LampPreset.start[0].tint, known: false)
-        t = LightMode.now
         new.open()
+        t = new.motion.open.from
         // before the lamp has answered; three seconds later the knob would breathe
-        try shot("unknown", new, at: t + 0.39)
+        try shot("unknown", new, at: t + steps(94))
 
         try JSONEncoder().encode(numbers).write(to: folder.appendingPathComponent("light-numbers.json"))
     }

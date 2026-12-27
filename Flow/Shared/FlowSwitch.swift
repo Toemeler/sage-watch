@@ -95,7 +95,8 @@ struct FlowSwitchWay: LampWay {
     // MARK: inside
 
     private func stepped(_ c: LampCommand) -> LampCommand {
-        LampCommand(on: c.on, level: c.level.map { Int((Double($0) / Double(Self.step)).rounded()) * Self.step }, tint: c.tint)
+        LampCommand(on: c.on, level: c.level.map { Int((Double($0) / Double(Self.step)).rounded()) * Self.step }, tint: c.tint,
+                    colourOnly: c.colourOnly)
     }
 
     private func report(_ s: Told) -> LampReport {

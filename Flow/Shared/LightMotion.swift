@@ -8,7 +8,8 @@ struct LightSpring: Equatable {
     private(set) var to: Double
     private var x: Double
     private var v = 0.0
-    private var from = 0.0
+    /// since when it is on its way
+    private(set) var from = 0.0
     private var response: Double
     private var later: Goal?
 

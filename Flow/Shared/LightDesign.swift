@@ -73,8 +73,8 @@ enum LightDesign {
     /// It counts as so many clicks of the wheel: calm is up to 0.7 turns a second, fast from 2.3 on.
     static let crownTurn = 0.3
     static let crownClicks = 7.0
-    /// so many steps watchOS counts in a full turn (sensitivity "high", measured in the simulator)
-    static let crownSteps = 20.0
+    /// so many steps watchOS counts in a full turn (sensitivity "high", measured in the simulator: 215 to 262)
+    static let crownSteps = 240.0
 
     // the lamp
     static let fresh = 30.0
