@@ -17,10 +17,11 @@ struct FlowApp: App {
 private struct SimulatedAlwaysOn: ViewModifier {
     func body(content: Content) -> some View {
         #if targetEnvironment(simulator)
+        let shown = content.overlay(alignment: .top) { FlowSmoothText() }
         if UserDefaults.standard.bool(forKey: "flow.alwaysOn") {
-            content.environment(\.isLuminanceReduced, true)
+            shown.environment(\.isLuminanceReduced, true)
         } else {
-            content
+            shown
         }
         #else
         content

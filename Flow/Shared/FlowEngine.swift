@@ -5,6 +5,8 @@ import Foundation
 final class FlowEngine: @unchecked Sendable {
     /// called on the main thread
     var show: ((CGImage) -> Void)?
+    /// what time it is; the tests set their own, before the start
+    var date: () -> Date = { Date() }
 
     private let queue = DispatchQueue(label: "flow.engine", qos: .userInteractive, autoreleaseFrequency: .workItem)
     private let shapes = DispatchQueue(label: "flow.shapes", qos: .utility)
@@ -26,6 +28,12 @@ final class FlowEngine: @unchecked Sendable {
     private let lock = NSLock()
     private var fields: [Key: FlowField] = [:]
     private var order: [Key] = []
+    /// being drawn in the background
+    private var asked: Set<Key> = []
+    /// the digits on the screen
+    private var shown: (time: FlowTime, field: FlowField)?
+    /// pictures that had to wait for their digits
+    private var waited = 0
     /// the newest picture, until the main thread takes it
     private var ready: CGImage?
     private var drawn = 0
@@ -43,6 +51,9 @@ final class FlowEngine: @unchecked Sendable {
     /// asked once per picture, on the queue of the engine: how the wrist pushes the light
     func set(wrist: (() -> V2)?) { queue.async { self.wrist = wrist } }
     func set(editing: Bool) { queue.async { self.editing = editing } }
+
+    /// for the tests: the time on the screen, and how many pictures had to wait for their digits
+    var digits: (time: FlowTime?, waited: Int) { queue.sync { (shown?.time, waited) } }
 
     /// awake: the light moves
     func run() {
@@ -87,12 +98,7 @@ final class FlowEngine: @unchecked Sendable {
 
     private func rest(at date: Date) {
         stop()
-        draw(at: date, dimmed: 1, rows: V2(0.95, 0.95))
-    }
-
-    /// gets the shapes of the other style ready before the crown needs them
-    func prepareStyles(at date: Date) {
-        for style in FlowStyle.allCases { prepare(Key(time: FlowTime(date), style: style)) }
+        draw(at: date, dimmed: 1, rows: V2(0.95, 0.95), moving: false)
     }
 
     // MARK: on the queue
@@ -110,7 +116,7 @@ final class FlowEngine: @unchecked Sendable {
         var dimmed: Float = 0, home: Float = 0, rows = V2(1, 1)
         if let start = sleptAt {
             let t = Self.now - start
-            if t >= 1.5 { return rest(at: Date()) }
+            if t >= 1.5 { return rest(at: date()) }
             dimmed = FlowCurve.sleeping(t)
             home = FlowCurve.home(t)
             rows = FlowCurve.shrinking(t)
@@ -129,12 +135,12 @@ final class FlowEngine: @unchecked Sendable {
             let push = sleptAt == nil ? wrist?() ?? V2(0, 0) : V2(0, 0)
             light.step(wrist: push, speed: editing ? 0 : 1 - dimmed, centre: home, turn: FlowCurve.turn(dimmed))
         }
-        draw(at: Date(), dimmed: dimmed, rows: rows)
+        draw(at: date(), dimmed: dimmed, rows: rows, moving: true)
     }
 
-    private func draw(at date: Date, dimmed: Float, rows: V2) {
+    private func draw(at date: Date, dimmed: Float, rows: V2, moving: Bool) {
         let look = self.look
-        let shape = field(Key(time: times(date).now, style: look.shownStyle))
+        let shape = field(Key(time: times(date).now, style: look.shownStyle), moving: moving)
         let setup = FlowGlass.Setup(rows: rows, rim: 1.5 + 0.5 * dimmed)
         renderer.draw(light: light, field: shape, look: look, setup: setup, dimmed: dimmed)
         if let image = renderer.image() { hand(over: image) }
@@ -161,10 +167,10 @@ final class FlowEngine: @unchecked Sendable {
     private func times(_ date: Date) -> (second: Double, now: FlowTime, soon: FlowTime) {
         let second = date.timeIntervalSinceReferenceDate.rounded(.down)
         if let c = clock, c.second == second { return c }
-        let c = (second: second, now: FlowTime(date), soon: FlowTime(date.addingTimeInterval(8)))
+        let c = (second: second, now: FlowTime(date), soon: FlowTime(date.addingTimeInterval(60)))
         clock = c
-        // the next minute is ready before it starts
-        if c.soon != c.now { prepare(Key(time: c.soon, style: look.shownStyle)) }
+        // The next minute is drawn as soon as this one begins. That is not more work, only earlier, and also in always-on.
+        prepare(Key(time: c.soon, style: look.shownStyle))
         return c
     }
 
@@ -181,20 +187,33 @@ final class FlowEngine: @unchecked Sendable {
         defer { lock.unlock() }
         if fields[key] == nil { order.append(key) }
         fields[key] = field
+        asked.remove(key)
         while order.count > 4 { fields[order.removeFirst()] = nil }
     }
 
-    private func field(_ key: Key) -> FlowField {
-        if let f = stored(key) { return f }
+    /// The digits of this minute. While the light moves it never stops for them: if they are not ready, because the face was
+    /// started a moment before the minute changed, the old ones stay until they are.
+    private func field(_ key: Key, moving: Bool) -> FlowField {
+        if let f = stored(key) {
+            shown = (key.time, f)
+            return f
+        }
+        if moving, let old = shown {
+            prepare(key)
+            return old.field
+        }
+        waited += 1
         let f = FlowField(hour: key.time.hour, minute: key.time.minute, style: key.style)
         keep(f, key)
+        shown = (key.time, f)
         return f
     }
 
     private func prepare(_ key: Key) {
-        shapes.async {
-            guard self.stored(key) == nil else { return }
-            self.keep(FlowField(hour: key.time.hour, minute: key.time.minute, style: key.style), key)
-        }
+        lock.lock()
+        let new = fields[key] == nil && asked.insert(key).inserted
+        lock.unlock()
+        guard new else { return }
+        shapes.async { self.keep(FlowField(hour: key.time.hour, minute: key.time.minute, style: key.style), key) }
     }
 }

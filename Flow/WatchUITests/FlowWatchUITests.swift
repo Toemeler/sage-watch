@@ -1,8 +1,11 @@
 import XCTest
 
-/// Uses the watch app the way a hand would: hold, "Bearbeiten", swipe, turn the crown, hold again, tap.
+/// Uses the watch app the way a hand would: hold, "Bearbeiten", turn the crown, hold again, tap.
 final class FlowWatchUITests: XCTestCase {
     private let app = XCUIApplication()
+    private var edit: XCUIElement { app.buttons["Bearbeiten"] }
+
+    // MARK: hands and eyes
 
     private func shot(_ name: String) {
         let a = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
@@ -11,137 +14,174 @@ final class FlowWatchUITests: XCTestCase {
         add(a)
     }
 
-    private func text(_ name: String) -> Bool { app.staticTexts[name].waitForExistence(timeout: 5) }
+    private func note(_ name: String, _ text: String) {
+        let a = XCTAttachment(string: text)
+        a.name = name
+        a.lifetime = .keepAlways
+        add(a)
+        print("FLOW \(name): \(text)")
+    }
 
-    func testEditing() {
-        continueAfterFailure = true
-        app.launchArguments = ["-flow.noWorkout", "YES"]
+    private func launch(_ more: [String] = []) {
+        app.launchArguments = ["-flow.noWorkout", "YES"] + more
         app.launch()
         sleep(3)
-        shot("01-face")
+    }
 
+    private func turn(_ delta: CGFloat) {
+        XCUIDevice.shared.rotateDigitalCrown(delta: delta)
+        sleep(1)
+    }
+
+    private func openLibrary() {
         app.press(forDuration: 1.2)
-        let edit = app.buttons["Bearbeiten"]
         XCTAssertTrue(edit.waitForExistence(timeout: 5), "holding opens the small face")
         sleep(1)
-        shot("02-library")
-
-        edit.tap()
-        XCTAssertTrue(text("SCHRIFTART"))
-        XCTAssertTrue(text("I"))
-        sleep(1)
-        shot("03-style")
-        XCUIDevice.shared.rotateDigitalCrown(delta: 0.5)
-        sleep(1)
-        shot("04-style-turned")
-        XCTAssertTrue(text("II"), "the crown changes the style")
-
-        app.swipeLeft()
-        sleep(1)
-        shot("05-background")
-        XCUIDevice.shared.rotateDigitalCrown(delta: 0.5)
-        sleep(1)
-        shot("06-background-turned")
-        XCTAssertTrue(text("AUS"), "the crown switches the background off")
-        XCUIDevice.shared.rotateDigitalCrown(delta: -0.5)
-        sleep(1)
-        XCTAssertTrue(text("EIN"))
-
-        app.swipeLeft()
-        sleep(1)
-        shot("07-color")
-        XCUIDevice.shared.rotateDigitalCrown(delta: 0.5)
-        sleep(1)
-        shot("08-color-turned")
-        XCTAssertFalse(app.staticTexts["DIAMANTSCHWARZ"].exists, "the crown changes the colour")
-
-        app.press(forDuration: 1.2)
-        XCTAssertTrue(edit.waitForExistence(timeout: 5), "holding leaves the editor")
-        sleep(1)
-        shot("09-library-again")
-        app.tap()
-        sleep(2)
-        shot("10-face-again")
-        XCTAssertFalse(edit.exists, "a tap goes back to the face")
-
     }
 
-    /// everything the editor shows, read at one single moment: the title in the middle and the three options
-    private func editor() -> (page: String, options: [String]) {
-        guard let all = try? app.snapshot() else { return ("app gone", []) }
-        var texts: [(label: String, x: CGFloat)] = []
-        func walk(_ e: XCUIElementSnapshot) {
-            if e.elementType == .staticText { texts.append((e.label, e.frame.midX)) }
-            e.children.forEach(walk)
-        }
-        walk(all)
-        let titles = ["SCHRIFTART", "HINTERGRUND", "FARBE"]
-        let page = texts.first { titles.contains($0.label) && abs($0.x - 81) < 12 }?.label ?? "between"
-        return (page, texts.map(\.label).filter { !(titles + ["Flow", "Bearbeiten"]).contains($0) })
-    }
-
-    /// the crown always moves the options of the page in the middle, never the pages
-    func testCrownOnEveryPage() {
-        continueAfterFailure = true
-        app.launchArguments = ["-flow.noWorkout", "YES", "-flow.style", "0", "-flow.background", "NO", "-flow.color", "jetblack"]
-        app.launch()
-        sleep(2)
-        app.press(forDuration: 1.2)
-        let edit = app.buttons["Bearbeiten"]
-        XCTAssertTrue(edit.waitForExistence(timeout: 5))
+    private func openEditor() {
         edit.tap()
-        XCTAssertTrue(text("SCHRIFTART"))
-        sleep(2)
-        var seen: [String] = []
-        func expect(_ what: String, _ page: String, _ options: [String], line: UInt = #line) {
-            sleep(1)
-            let now = editor()
-            seen.append("\(what): \(now.page) \(now.options.joined(separator: "|"))")
-            XCTAssertEqual(now.page, page, what, line: line)
-            XCTAssertEqual(now.options, options, what, line: line)
-        }
-        func turn(_ delta: CGFloat) { XCUIDevice.shared.rotateDigitalCrown(delta: delta) }
-        expect("open", "SCHRIFTART", ["I", "EIN", "DIAMANTSCHWARZ"])
-        turn(0.5); expect("turn", "SCHRIFTART", ["II", "EIN", "DIAMANTSCHWARZ"])
-        turn(-0.5); expect("turn back", "SCHRIFTART", ["I", "EIN", "DIAMANTSCHWARZ"])
-        app.swipeLeft(); expect("swipe", "HINTERGRUND", ["I", "EIN", "DIAMANTSCHWARZ"])
-        turn(0.5); expect("turn", "HINTERGRUND", ["I", "AUS", "DIAMANTSCHWARZ"])
-        turn(-0.5); expect("turn back", "HINTERGRUND", ["I", "EIN", "DIAMANTSCHWARZ"])
-        app.swipeLeft(); expect("swipe", "FARBE", ["I", "EIN", "DIAMANTSCHWARZ"])
-        turn(0.5); expect("turn", "FARBE", ["I", "EIN", "I"])
-        turn(0.5); expect("turn on", "FARBE", ["I", "EIN", "II"])
-        shot("12-two-colours-on")
-        app.swipeRight(); expect("swipe back", "HINTERGRUND", ["I", "EIN", "II"])
-        turn(0.5); expect("turn", "HINTERGRUND", ["I", "AUS", "II"])
-        let note = XCTAttachment(string: seen.joined(separator: "\n"))
-        note.name = "crown"
-        note.lifetime = .keepAlways
-        add(note)
-        leaveEditor()
+        XCTAssertTrue(app.staticTexts["FARBE"].waitForExistence(timeout: 5), "the editor opens on the colours")
+        sleep(1)
     }
 
     /// In the editor the face breathes without end, and the next test would wait a minute for it to stop.
     private func leaveEditor() {
         app.press(forDuration: 1.2)
-        XCTAssertTrue(app.buttons["Bearbeiten"].waitForExistence(timeout: 5), "holding leaves the editor")
+        XCTAssertTrue(edit.waitForExistence(timeout: 5), "holding leaves the editor")
         sleep(1)
-        app.tap()
-        sleep(1)
-        XCTAssertFalse(app.buttons["Bearbeiten"].exists, "a tap goes back to the face")
     }
 
-    /// what was chosen is still there after a restart
-    func testRemembersTheLook() {
-        app.launchArguments = ["-flow.noWorkout", "YES", "-flow.color", "hero03", "-flow.style", "1"]
-        app.launch()
-        sleep(3)
-        shot("11-saved-look")
-        app.press(forDuration: 1.2)
-        let edit = app.buttons["Bearbeiten"]
-        XCTAssertTrue(edit.waitForExistence(timeout: 5))
-        edit.tap()
-        XCTAssertTrue(text("II"), "the saved style is selected")
-        XCTAssertTrue(text("III"), "the saved colour is selected")
+    private func leaveLibrary() {
+        app.tap()
+        sleep(2)
+        XCTAssertFalse(edit.exists, "a tap goes back to the face")
+    }
+
+    /// all texts of the editor, read at one single moment: only the title and the name of the colour
+    private func editor() -> [String] {
+        guard let all = try? app.snapshot() else { return ["app gone"] }
+        var texts: [String] = []
+        func walk(_ e: XCUIElementSnapshot) {
+            if e.elementType == .staticText { texts.append(e.label) }
+            e.children.forEach(walk)
+        }
+        walk(all)
+        return texts.filter { !["Flow", "Bearbeiten"].contains($0) }
+    }
+
+    // MARK: tests
+
+    func testEditing() {
+        continueAfterFailure = true
+        launch()
+        shot("01-face")
+        openLibrary()
+        shot("02-library")
+        openEditor()
+        shot("03-colour")
+        let first = editor()
+        XCTAssertEqual(first.count, 2, "a title and a colour, nothing else: \(first)")
+        XCTAssertEqual(first.first, "FARBE")
+        turn(0.5)
+        shot("04-colour-turned")
+        XCTAssertNotEqual(editor(), first, "the crown changes the colour")
         leaveEditor()
+        shot("05-library-again")
+        leaveLibrary()
+        shot("06-face-again")
+    }
+
+    /// only the crown moves the colours: one step, one colour, and it stops at both ends
+    func testOnlyTheCrownChangesTheColour() {
+        continueAfterFailure = true
+        var seen: [String] = []
+        func expect(_ what: String, _ colour: String, line: UInt = #line) {
+            let now = editor()
+            seen.append("\(what): \(now.joined(separator: " | "))")
+            XCTAssertEqual(now, ["FARBE", colour], what, line: line)
+        }
+        launch(["-flow.color", "jetblack"])
+        openLibrary()
+        openEditor()
+        expect("open", "DIAMANTSCHWARZ")
+        turn(0.5); expect("turn", "I")
+        turn(0.5); expect("turn on", "II")
+        app.swipeLeft(); sleep(1); expect("swipe left", "II")
+        app.swipeRight(); sleep(1); expect("swipe right", "II")
+        app.swipeUp(); sleep(1); expect("swipe up", "II")
+        app.swipeDown(); sleep(1); expect("swipe down", "II")
+        shot("07-after-swipes")
+        turn(-0.5); expect("turn back after the swipes", "I")
+        leaveEditor()
+        leaveLibrary()
+
+        launch(["-flow.color", "natural"])
+        openLibrary()
+        openEditor()
+        expect("open on the first colour", "GRAU")
+        turn(-0.5); expect("turn past the first colour", "GRAU")
+        turn(0.5); expect("turn", "SILBER")
+        leaveEditor()
+        leaveLibrary()
+
+        launch(["-flow.color", "season.mulberry"])
+        openLibrary()
+        openEditor()
+        expect("open on the last colour", "MULBERRY")
+        turn(0.5); expect("turn past the last colour", "MULBERRY")
+        shot("08-last-colour")
+        note("crown", seen.joined(separator: "\n"))
+        leaveEditor()
+        leaveLibrary()
+    }
+
+    /// the chosen colour is still there after a restart; a style and a background saved by an older version no longer count
+    func testRemembersTheColour() {
+        launch()
+        openLibrary()
+        openEditor()
+        let before = editor()
+        turn(0.5)
+        var chosen = editor()
+        if chosen == before {
+            turn(-0.5)
+            chosen = editor()
+        }
+        XCTAssertNotEqual(chosen, before)
+        leaveEditor()
+        leaveLibrary()
+        shot("09-chosen")
+        app.terminate()
+
+        launch(["-flow.style", "1", "-flow.background", "NO"])
+        shot("10-after-restart")
+        openLibrary()
+        openEditor()
+        XCTAssertEqual(editor(), chosen, "the saved colour is selected")
+        shot("11-after-restart-colour")
+        leaveEditor()
+        leaveLibrary()
+    }
+
+    /// measures; the numbers of a simulator say little about the watch, but a real hold-up shows
+    func testMovesWithoutHitches() {
+        launch(["-flow.color", "jetblack", "-flow.smooth", "YES"])
+        openLibrary()
+        for delta: CGFloat in [0.5, -0.5] {
+            openEditor()
+            sleep(2)
+            turn(delta)
+            sleep(2)
+            leaveEditor()
+        }
+        leaveLibrary()
+        let text = app.staticTexts["smooth"].label
+        note("smooth", text)
+        let lines = text.split(separator: "\n")
+        XCTAssertEqual(lines.filter { $0.hasPrefix("opening") }.count, 2, text)
+        let steps = lines.filter { $0.hasPrefix("turning") }.compactMap { $0.split(separator: " ").compactMap { Int($0) }.last }
+        XCTAssertEqual(steps.count, 2, text)
+        XCTAssertGreaterThan(steps.min() ?? 0, 3, "the colour glides, it does not jump")
     }
 }

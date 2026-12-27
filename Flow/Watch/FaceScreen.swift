@@ -1,7 +1,7 @@
 import SwiftUI
 import WatchKit
 
-/// The face, and Apple's way of editing it: hold, "Bearbeiten", swipe between the pages, turn the crown.
+/// The face, and Apple's way of changing its colour: hold, "Bearbeiten", turn the crown.
 struct FaceScreen: View {
     enum Stage { case face, library, editing }
 
@@ -14,9 +14,7 @@ struct FaceScreen: View {
     @State private var shrink: CGFloat = 0
     /// 0 = library, 1 = editing
     @State private var edit: CGFloat = 0
-    /// the page whose options the crown moves, and how far the pages are moved (0 = first page, 1 = second)
-    @State private var page: EditPage = .style
-    @State private var place: CGFloat = 0
+    /// how far the crown is past the first or last colour (0...1)
     @State private var over: Double = 0
     @State private var breathing = false
     @GestureState private var holding = false
@@ -57,11 +55,11 @@ struct FaceScreen: View {
                     .opacity(Double(min(1, max(0, shrink)) * (1 - edit)))
             }
             if stage == .editing {
-                EditOverlay(place: place, look: driver.look, over: over)
+                EditOverlay(position: driver.look.colorPosition, over: over)
                     .opacity(Double(edit))
-                CrownScroller(count: page.count, start: page.position(in: driver.look), turned: turned, rested: rested)
-                    .id(page)
-                PageSwiper(moved: swiped, chosen: chosen, rested: landed)
+                CrownScroller(count: FlowColor.all.count, start: driver.look.colorPosition, turned: turned, rested: rested)
+                // only the crown moves the colours, not a finger
+                Color.clear.contentShape(Rectangle())
             }
         }
         .frame(width: 162, height: 197)
@@ -122,7 +120,6 @@ struct FaceScreen: View {
         switch stage {
         case .face:
             stage = .library
-            driver.prepareStyles()
             withAnimation(.easeOut(duration: 0.25)) { shrink = 1.14 }
         case .library:
             break
@@ -145,8 +142,6 @@ struct FaceScreen: View {
     }
 
     private func openEditor() {
-        page = .style
-        place = 0
         over = 0
         stage = .editing
         driver.set(editing: true)
@@ -181,35 +176,14 @@ struct FaceScreen: View {
         over = 0
     }
 
-    // MARK: pages
-
-    private func swiped(_ now: CGFloat) {
-        guard stage == .editing else { return }
-        place = now
-        if abs(now - now.rounded()) > 0.01 { breathing = false }
-    }
-
-    /// from now on the crown moves the options of this page
-    private func chosen(_ next: EditPage) {
-        guard stage == .editing, next != page else { return }
-        settle()
-        over = 0
-        page = next
-    }
-
-    private func landed() {
-        guard stage == .editing else { return }
-        if edit == 1 { breathing = true }
-    }
-
     // MARK: crown
 
     private func turned(_ offset: Double) {
         guard stage == .editing else { return }
         breathing = false
-        let last = Double(page.count - 1)
+        let last = Double(FlowColor.all.count - 1)
         over = min(1, max(0, max(-offset, offset - last)))
-        page.apply(min(last, max(0, offset)), to: &driver.look)
+        driver.look.colorPosition = min(last, max(0, offset))
     }
 
     private func rested() {
@@ -219,8 +193,8 @@ struct FaceScreen: View {
         if edit == 1 { breathing = true }
     }
 
-    /// always ends on one option
+    /// always ends on one colour
     private func settle() {
-        page.apply(page.position(in: driver.look).rounded(), to: &driver.look)
+        driver.look.colorPosition = driver.look.colorPosition.rounded()
     }
 }

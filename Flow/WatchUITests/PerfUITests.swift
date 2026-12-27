@@ -12,7 +12,8 @@ final class PerfUITests: XCTestCase {
         let edit = app.buttons["Bearbeiten"]
         XCTAssertTrue(edit.waitForExistence(timeout: 10))
         edit.tap()
-        XCTAssertTrue(app.staticTexts["SCHRIFTART"].waitForExistence(timeout: 10))
+        // the first page of the old one, the only page of the new one
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label IN %@", ["SCHRIFTART", "FARBE"])).firstMatch.waitForExistence(timeout: 10))
         print("FLOW editor open")
         sleep(100)
     }

@@ -70,6 +70,34 @@ final class FlowTests: XCTestCase {
         engine.pause()
     }
 
+    /// No picture waits for the digits of a new minute, only the very first one: not when the hour changes a moment after the
+    /// start, not in always-on, not when the wrist goes up.
+    func testNewMinuteHoldsNothingUp() {
+        func wait(_ seconds: Double) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
+        let hour = Calendar.current.date(bySettingHour: 23, minute: 0, second: 0, of: Date())!
+        let ahead = hour.addingTimeInterval(-0.4).timeIntervalSince(Date())
+        let engine = FlowEngine()
+        engine.date = { Date().addingTimeInterval(ahead) }
+        engine.run()
+        wait(2.5)
+        XCTAssertEqual(engine.digits.time, FlowTime(hour))
+        XCTAssertEqual(engine.digits.waited, 1, "right after the start")
+        engine.still(at: engine.date())
+        wait(2)
+        engine.run()
+        wait(1)
+        XCTAssertEqual(engine.digits.waited, 1, "wrist up")
+        engine.pause()
+        for minute in 1...3 {
+            let date = hour.addingTimeInterval(Double(minute) * 60)
+            engine.still(at: date)
+            wait(1)
+            XCTAssertEqual(engine.digits.time, FlowTime(date))
+        }
+        XCTAssertEqual(engine.digits.waited, 1, "always-on")
+        engine.pause()
+    }
+
     /// the green tag and the colour column stand where they were measured
     func testEditorPlaces() {
         XCTAssertEqual(EditSizes.tag("").height, 14.5)
@@ -87,6 +115,8 @@ final class FlowTests: XCTestCase {
     }
 
     // MARK: glass
+
+    private static func name(_ style: FlowStyle) -> String { style == .one ? "I" : "II" }
 
     /// memory of pictures that nobody shows any more is given back
     func testPicturesGiveMemoryBack() throws {
@@ -198,8 +228,8 @@ final class FlowTests: XCTestCase {
                 jumps.sort()
                 XCTAssertGreaterThan(jumps.count, 5000)
                 let p98 = jumps[jumps.count * 98 / 100]
-                print("FLOW jump \(h):\(m) \(style.name) p98 \(p98)")
-                XCTAssertLessThan(p98, 9, "\(h):\(m) \(style.name)")
+                print("FLOW jump \(h):\(m) \(Self.name(style)) p98 \(p98)")
+                XCTAssertLessThan(p98, 9, "\(h):\(m) \(Self.name(style))")
             }
         }
     }
@@ -349,8 +379,8 @@ final class FlowTests: XCTestCase {
         }
         for c in FlowColor.all { try shot("color-" + c.id, 10, 9, look(c.id)) }
         for style in FlowStyle.allCases {
-            for (h, m) in [(1, 23), (4, 56), (17, 48), (9, 30)] { try shot("digits-\(style.name)-\(h)-\(m)", h, m, look("jetblack", style)) }
-            for h in [0, 1, 5, 8, 10, 11, 14, 17, 20, 21, 23] { try shot("hour-\(style.name)-\(h)", h, 0, look("hero02", style)) }
+            for (h, m) in [(1, 23), (4, 56), (17, 48), (9, 30)] { try shot("digits-\(Self.name(style))-\(h)-\(m)", h, m, look("jetblack", style)) }
+            for h in [0, 1, 5, 8, 10, 11, 14, 17, 20, 21, 23] { try shot("hour-\(Self.name(style))-\(h)", h, 0, look("hero02", style)) }
         }
         try shot("background-off", 22, 36, look("jetblack", cover: 1))
         try shot("always-on", 22, 36, look("jetblack"), dimmed: 1)
