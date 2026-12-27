@@ -12,7 +12,7 @@ final class PerfUITests: XCTestCase {
         let edit = app.buttons["Bearbeiten"]
         XCTAssertTrue(edit.waitForExistence(timeout: 10))
         edit.tap()
-        XCTAssertTrue(app.staticTexts["SCHRIFTART"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["FARBE"].waitForExistence(timeout: 10))
         print("FLOW editor open")
         sleep(100)
     }

@@ -24,24 +24,36 @@ struct FlowPicture: View {
 @MainActor
 final class FlowDriver: ObservableObject {
     let screen = FlowScreen()
-    @Published var look: FlowLook { didSet { if look != oldValue { engine.set(look: look) } } }
+    @Published var look: FlowLook {
+        didSet {
+            guard look != oldValue else { return }
+            engine.set(look: look)
+            #if targetEnvironment(simulator)
+            FlowSmooth.shared.turned(to: look.colorPosition)
+            #endif
+        }
+    }
 
     private let engine = FlowEngine()
     private let motion = CMMotionManager()
 
     private enum Saved {
-        static let style = "flow.style", cover = "flow.background", color = "flow.color"
+        static let color = "flow.color"
     }
 
     init() {
-        let d = UserDefaults.standard
-        let style = FlowStyle(rawValue: d.integer(forKey: Saved.style)) ?? .one
-        let color = FlowColor.index(of: d.string(forKey: Saved.color) ?? FlowColor.standard)
-        look = FlowLook(style: style, nextStyle: style, styleBlend: 0, cover: d.bool(forKey: Saved.cover) ? 1 : 0,
-                        color: color, nextColor: color, colorBlend: 0)
-        engine.set(look: look)
+        var saved = FlowLook()
+        saved.color = FlowColor.index(of: UserDefaults.standard.string(forKey: Saved.color) ?? FlowColor.standard)
+        saved.nextColor = saved.color
+        look = saved
+        engine.set(look: saved)
         engine.show = { [screen] picture in
-            MainActor.assumeIsolated { screen.image = picture }
+            MainActor.assumeIsolated {
+                screen.image = picture
+                #if targetEnvironment(simulator)
+                FlowSmooth.shared.picture()
+                #endif
+            }
         }
     }
 
@@ -61,15 +73,15 @@ final class FlowDriver: ObservableObject {
     }
 
     /// Apple stops the light while the look is being changed
-    func set(editing: Bool) { engine.set(editing: editing) }
-
-    func prepareStyles() { engine.prepareStyles(at: Date()) }
+    func set(editing: Bool) {
+        engine.set(editing: editing)
+        #if targetEnvironment(simulator)
+        if editing { FlowSmooth.shared.opened(at: look.colorPosition) }
+        #endif
+    }
 
     func save() {
-        let d = UserDefaults.standard
-        d.set(look.style.rawValue, forKey: Saved.style)
-        d.set(look.cover >= 0.5, forKey: Saved.cover)
-        d.set(FlowColor.all[look.color].id, forKey: Saved.color)
+        UserDefaults.standard.set(FlowColor.all[look.color].id, forKey: Saved.color)
     }
 
     private func startWrist() {

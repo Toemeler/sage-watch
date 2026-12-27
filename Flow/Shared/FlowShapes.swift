@@ -36,7 +36,6 @@ enum FlowStyle: Int, CaseIterable, Codable {
     /// II: round pen strokes
     case two
 
-    var name: String { self == .one ? "I" : "II" }
     /// how far the lens reaches (points)
     var lens: Float { self == .one ? 75 : 70 }
 }
