@@ -1,4 +1,4 @@
-# Did the watch app keep its battery log during the UI tests? Prints sums only: check_log.py <flow-log.csv>
+# Did the watch app keep its battery log in the simulator? Prints sums only: check_log.py <flow-log.csv>
 import sys, collections
 lines = [l for l in open(sys.argv[1], encoding="utf-8").read().split("\n") if l]
 rows = [l.split(",") for l in lines if not l.startswith("#")]
@@ -10,4 +10,6 @@ pictures = sum(int(r[9]) for r in rows)
 print(f"{len(rows)} lines, {sum(map(len, lines)) // len(lines)} bytes each:", dict(collections.Counter(r[2] for r in rows)))
 print(f"awake {awake:.0f} s, always-on {still:.0f} s, hidden {hidden:.0f} s, processor {processor:.1f} s, {pictures} pictures")
 assert rows[0][2] == "start" and all(r[3] for r in rows), "no start or no battery level"
-assert processor > 0 and pictures > 0
+# the last whole minute: the app was open and drew
+assert all(r[2] == "tick" and 50 < float(r[5]) < 70 and int(r[9]) > 300 and float(r[8]) > 0 for r in rows[-1:]), "the last minute is wrong"
+assert awake > 60 and pictures > 0
