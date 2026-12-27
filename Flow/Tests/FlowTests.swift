@@ -1,4 +1,5 @@
 import ImageIO
+import SwiftUI
 import UniformTypeIdentifiers
 import UIKit
 import XCTest
@@ -285,6 +286,29 @@ final class FlowTests: XCTestCase {
     }
 
     // MARK: pictures to look at
+
+    /// the battery part of the iPhone app, with made-up numbers
+    @MainActor
+    func testBatteryPicture() throws {
+        XCTAssertEqual(FlowBattery.percent(6.25), "6,2 % pro Std.")
+        XCTAssertEqual(FlowBattery.time(0.5), "30 Min.")
+        XCTAssertEqual(FlowBattery.time(14.17), "14 Std. 10 Min.")
+        guard let path = ProcessInfo.processInfo.environment["FACE_OUT"] else { throw XCTSkip("no FACE_OUT") }
+        let folder = URL(fileURLWithPath: path, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        var s = FlowSummary([])
+        s.last = Date(timeIntervalSince1970: 1_767_000_000)
+        s.awake = .init(hours: 0.9, percent: 11, steps: 11)
+        s.still = .init(hours: 13.3, percent: 77, steps: 77)
+        s.background = .init(hours: 2.1, percent: 12, steps: 12)
+        s.without = .init(hours: 7.5, percent: 21, steps: 1)
+        for (name, value) in [("phone-battery", s), ("phone-battery-little", FlowSummary([])), ("phone-battery-none", nil)] as [(String, FlowSummary?)] {
+            let card = FlowBattery(summary: value, file: folder).frame(width: 343).padding(16).background(Color.black).environment(\.colorScheme, .dark)
+            let picture = ImageRenderer(content: card)
+            picture.scale = 2
+            try XCTUnwrap(picture.uiImage?.pngData()).write(to: folder.appendingPathComponent(name + ".png"))
+        }
+    }
 
     func testPictures() throws {
         guard let path = ProcessInfo.processInfo.environment["FACE_OUT"] else { throw XCTSkip("no FACE_OUT") }

@@ -15,6 +15,10 @@ final class FlowSession: NSObject, HKWorkoutSessionDelegate {
     private var asked = false
     private var recovering = false
 
+    /// for the battery log: is there a session, and what else to do with every check
+    var running: Bool { session != nil }
+    var checked: (() -> Void)?
+
     static func configuration() -> HKWorkoutConfiguration {
         let c = HKWorkoutConfiguration()
         c.activityType = .mindAndBody
@@ -27,12 +31,12 @@ final class FlowSession: NSObject, HKWorkoutSessionDelegate {
         #if targetEnvironment(simulator)
         if UserDefaults.standard.bool(forKey: "flow.noWorkout") { return }
         #endif
-        #if FLOW_METER
-        if FlowMeter.shared.withoutWorkout { return }
-        #endif
         guard HKHealthStore.isHealthDataAvailable() else { return }
         if watchdog == nil {
-            let t = Timer(timeInterval: 5, repeats: true) { [weak self] _ in self?.keepAlive() }
+            let t = Timer(timeInterval: 5, repeats: true) { [weak self] _ in
+                self?.keepAlive()
+                self?.checked?()
+            }
             RunLoop.main.add(t, forMode: .common)
             watchdog = t
         }
@@ -62,15 +66,6 @@ final class FlowSession: NSObject, HKWorkoutSessionDelegate {
             }
         }
     }
-
-    #if FLOW_METER
-    /// only in the test build: Apple's own face is measured without our workout session
-    func endForTest() {
-        watchdog?.invalidate()
-        watchdog = nil
-        session?.end()
-    }
-    #endif
 
     private func keepAlive() {
         guard allowed, !recovering, session == nil else { return }

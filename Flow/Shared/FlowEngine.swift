@@ -28,8 +28,16 @@ final class FlowEngine: @unchecked Sendable {
     private var order: [Key] = []
     /// the newest picture, until the main thread takes it
     private var ready: CGImage?
+    private var drawn = 0
 
     // MARK: from the main thread
+
+    /// how many pictures were made since the start
+    var pictures: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return drawn
+    }
 
     func set(look: FlowLook) { queue.async { self.look = look } }
     /// asked once per picture, on the queue of the engine: how the wrist pushes the light
@@ -99,15 +107,6 @@ final class FlowEngine: @unchecked Sendable {
     }
 
     private func tick() {
-        #if FLOW_METER
-        let frozen = FlowMeter.shared.frozen
-        if frozen, sleptAt == nil, wokeAt == nil, let c = clock, times(Date()).now == c.now { return }
-        let began = FlowMeter.thread
-        var lit = began
-        defer { FlowMeter.shared.frame(light: lit - began, picture: FlowMeter.thread - lit) }
-        #else
-        let frozen = false
-        #endif
         var dimmed: Float = 0, home: Float = 0, rows = V2(1, 1)
         if let start = sleptAt {
             let t = Self.now - start
@@ -125,14 +124,11 @@ final class FlowEngine: @unchecked Sendable {
                 rows = V2(1, 1)
             }
         }
-        if dimmed < 1, !frozen {
+        if dimmed < 1 {
             // on the way into always-on the wrist no longer counts
             let push = sleptAt == nil ? wrist?() ?? V2(0, 0) : V2(0, 0)
             light.step(wrist: push, speed: editing ? 0 : 1 - dimmed, centre: home, turn: FlowCurve.turn(dimmed))
         }
-        #if FLOW_METER
-        lit = FlowMeter.thread
-        #endif
         draw(at: Date(), dimmed: dimmed, rows: rows)
     }
 
@@ -149,6 +145,7 @@ final class FlowEngine: @unchecked Sendable {
         lock.lock()
         let asked = ready != nil
         ready = image
+        drawn += 1
         lock.unlock()
         guard !asked else { return }
         DispatchQueue.main.async {

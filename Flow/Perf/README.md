@@ -6,25 +6,23 @@ Nothing here ends up in the normal app. The workflow `flow-perf.yml` runs on bra
 |---|---|---|
 | Picture calculation | `bench.sh`: old and new sources as a Mac program, on the same machine; commit message with `[mac]` | processor ms per frame and per step, and the difference of 56 pictures |
 | The same without a Mac | `bench_linux.sh`: on an ARM Linux machine, ready within a minute; with every push | the same pictures; the times are those of a server chip |
-| Running app | `simulator.sh`: 40 mm watch simulator; commit message with `[sim]` | processor ms per second, wake-ups, memory, display server; awake, always-on, Bearbeiten |
-| Real watch | the app "Flow TEST"; commit message with `[test build]` | processor share, frames per second, milliwatts if the chip reports them, battery per hour |
+| Battery log | `log_linux.sh`: its unit tests on Linux; with every push | whether sums, charging, restarts, size limit and damaged files are right |
+| Running app | `simulator.sh`: 40 mm watch simulator; commit message with `[sim]`, or `[sim log]` to compare with the app before the battery log | processor ms per second, wake-ups, memory, display server; awake, always-on, Bearbeiten |
 
 The old version is always the commit in `BASE` (fd4cd57, the state of flow-face before the faster drawing).
 
-Only the last line is about the watch. The others show how much less there is to calculate, not how much battery the watch saves.
+None of these is about the battery of the watch. They show how much less there is to calculate.
 
 ## On the watch
 
-"Flow TEST" has the same id as Sage Flow, so it takes its place. It has an orange sign at the top. Everything it counts stays on the watch.
+The app keeps a battery log by itself (`FlowLog.swift`, `FlowLogger.swift`). The iPhone app shows a summary and shares the file.
 
-**Short test, 50 seconds.** Tap the orange sign, then "Start". Keep the screen on (tap it when it dims). The numbers appear by themselves: the face as it is, and the light frozen. The first minus the second is what the drawing costs.
+A line is written when the app starts, comes, goes, wakes up or goes into always-on; otherwise at most every 5 minutes (hidden: 10), or
+when the battery shows another value. Each line holds the time, the battery, charging or not, the seconds awake, in always-on and in the
+background, processor seconds, pictures, memory, whether the workout session runs, and the build. Nothing about health, motion or place.
 
-**Battery comparison, two runs of at least 4 hours.** Same time of day, same brightness, both with Always On, no charging.
-
-1. Tap the orange sign, then "Sage Flow". Wear the watch as usual. After 4 hours tap the sign, then "Stop".
-2. Tap the orange sign, then "Apple's Flow", and press the crown. Use Apple's Flow in the same colour. After 4 hours open Flow TEST again, tap the sign, then "Stop".
-
-A third run with "Light frozen" shows the workout session without the drawing.
+"Ohne Sage Flow" are the times in which the app was not running. After a press on the crown the workout session goes on; that is counted
+on its own ("im Hintergrund"). For a fair comparison end Sage Flow in the app switcher.
 
 ## Tried and left out
 

@@ -49,6 +49,7 @@ struct FaceScreen: View {
                 face
                     .onChange(of: context.date) { _, date in
                         if dimmed { driver.still(at: date) }
+                        FlowLogger.shared.minute(dimmed: dimmed)
                     }
             }
             if stage != .face {
@@ -96,6 +97,7 @@ struct FaceScreen: View {
 
     private func update() {
         if phase == .active || phase == .inactive { FlowSession.shared.start() }
+        FlowLogger.shared.seen(dimmed: dimmed, hidden: phase == .background)
         if dimmed {
             driver.still(at: Date())
         } else if phase == .background {

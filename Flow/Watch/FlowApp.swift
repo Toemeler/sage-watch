@@ -8,11 +8,7 @@ struct FlowApp: App {
 
     var body: some Scene {
         WindowGroup {
-            #if FLOW_METER
-            FaceScreen().modifier(TestSign()).modifier(SimulatedAlwaysOn())
-            #else
             FaceScreen().modifier(SimulatedAlwaysOn())
-            #endif
         }
     }
 }
@@ -33,6 +29,8 @@ private struct SimulatedAlwaysOn: ViewModifier {
 }
 
 final class FlowDelegate: NSObject, WKApplicationDelegate {
+    func applicationDidFinishLaunching() { FlowLogger.shared.begin() }
+
     func handleActiveWorkoutRecovery() {
         DispatchQueue.main.async { FlowSession.shared.recover() }
     }

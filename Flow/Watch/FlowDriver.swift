@@ -43,6 +43,7 @@ final class FlowDriver: ObservableObject {
         engine.show = { [screen] picture in
             MainActor.assumeIsolated { screen.image = picture }
         }
+        FlowLogger.shared.pictures = { [engine] in engine.pictures }
     }
 
     func run() {

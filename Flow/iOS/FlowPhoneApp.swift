@@ -1,8 +1,10 @@
 import SwiftUI
 
-/// The iPhone app only brings the face to the watch, and shows what it looks like.
+/// The iPhone app brings the face to the watch, shows what it looks like, and what the battery log of the watch says.
 @main
 struct FlowPhoneApp: App {
+    init() { FlowInbox.shared.begin() }
+
     var body: some Scene {
         WindowGroup { PhoneScreen() }
     }
@@ -10,11 +12,22 @@ struct FlowPhoneApp: App {
 
 private struct PhoneScreen: View {
     @StateObject private var preview = Preview()
+    @ObservedObject private var inbox = FlowInbox.shared
     @Environment(\.scenePhase) private var phase
 
     private var build: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "" }
 
     var body: some View {
+        ScrollView { content }
+            .preferredColorScheme(.dark)
+            .onAppear { preview.run() }
+            .onChange(of: phase) { _, now in
+                now == .active ? preview.run() : preview.pause()
+                if now == .active { inbox.ask() }
+            }
+    }
+
+    private var content: some View {
         VStack(spacing: 24) {
             Group {
                 if let image = preview.image {
@@ -32,14 +45,12 @@ private struct PhoneScreen: View {
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
+            FlowBattery(summary: inbox.summary, file: inbox.file.url)
             Text("Build \(build)")
                 .font(.caption2)
                 .foregroundStyle(.tertiary)
         }
         .padding()
-        .preferredColorScheme(.dark)
-        .onAppear { preview.run() }
-        .onChange(of: phase) { _, now in now == .active ? preview.run() : preview.pause() }
     }
 }
 

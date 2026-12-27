@@ -1,11 +1,10 @@
 #!/bin/bash
-# What the running app costs on the 40 mm watch simulator, seen from the outside: simulator.sh <watch id>
-# Before (BASE) and now (this commit), in turns on the same machine, every state twice, to see how much the numbers wander.
+# What the running app costs on the 40 mm watch simulator, seen from the outside: simulator.sh <watch id> <old commit>
+# Before (the old commit) and now (this commit), in turns on the same machine, every state twice, to see how much the numbers wander.
 # Processor time of a Mac, not of a watch.
 set -o pipefail
-W=$1
+W=$1; BASE=${2:-fd4cd57}
 ID=dev.sage.flow.watchkitapp
-BASE=fd4cd57
 NOW="$PWD"; OUT="$NOW/perf-out/sim"; METER="$NOW/perf-out/pmeter"; mkdir -p "$OUT"
 FLAGS="COMPILER_INDEX_STORE_ENABLE=NO DEBUG_INFORMATION_FORMAT=dwarf CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO"
 xcrun clang -O2 Perf/pmeter.c -o "$METER"
@@ -19,8 +18,8 @@ build() { # label, folder, more settings
 copy() { # label, commit: that version in its own folder, with the tools it needs to be measured
   git worktree add -f "$NOW/../../flow-$1" "$2" >/dev/null 2>&1 || return 1
   cp WatchUITests/PerfUITests.swift "$NOW/../../flow-$1/Flow/WatchUITests/"
-  # the only change to the app: the same always-on switch for the simulator
-  cp Watch/FlowApp.swift "$NOW/../../flow-$1/Flow/Watch/FlowApp.swift"
+  # the only change to the app: the always-on switch for the simulator, as it was before the battery log
+  git show 0570947:Flow/Watch/FlowApp.swift > "$NOW/../../flow-$1/Flow/Watch/FlowApp.swift"
   (cd "$NOW/../../flow-$1/Flow" && xcodegen generate --quiet)
 }
 folder() { [ "$1" = now ] && echo "$NOW" || echo "$NOW/../../flow-$1/Flow"; }
