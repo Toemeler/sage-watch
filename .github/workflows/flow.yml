@@ -50,6 +50,10 @@ jobs:
           WATCH="$APP/Watch/SageFlowWatch.app"
           test -d "$WATCH" || { echo "::error::watch app not embedded"; exit 1; }
           python3 ../scripts/check_platform.py "$WATCH/SageFlowWatch"
+          # without this list the iPhone does not offer the Focus filter, and the watch does not find it
+          for a in "$APP" "$WATCH"; do
+            grep -q ShowFocusIcon "$a/Metadata.appintents/extract.actionsdata" || { echo "::error::no Focus filter in $a"; ls "$a"; exit 1; }
+          done
           codesign -f -s - --entitlements Watch/Flow.entitlements "$WATCH"
           codesign -f -s - --entitlements iOS/Flow.entitlements "$APP"
           mkdir -p out/Payload && cp -R "$APP" out/Payload/

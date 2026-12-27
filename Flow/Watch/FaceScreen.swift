@@ -1,9 +1,9 @@
 import SwiftUI
 import WatchKit
 
-/// The face, and Apple's way of changing its colour: hold, "Bearbeiten", turn the crown.
+/// The face, and Apple's way of changing its colour: hold, "Bearbeiten", turn the crown. A double tap opens the light mode.
 struct FaceScreen: View {
-    enum Stage { case face, library, editing }
+    enum Stage { case face, library, editing, light }
 
     @StateObject private var driver = FlowDriver()
     @Environment(\.isLuminanceReduced) private var dimmed
@@ -38,6 +38,10 @@ struct FaceScreen: View {
             if now { closeAtOnce() }
             update()
         }
+        // by itself after a while, or with a tap on the time
+        .onChange(of: driver.light.active) { _, now in
+            if !now, stage == .light { stage = .face }
+        }
     }
 
     // MARK: layers
@@ -51,7 +55,7 @@ struct FaceScreen: View {
                         if dimmed { driver.still(at: date) }
                     }
             }
-            if stage != .face {
+            if stage == .library || stage == .editing {
                 LibraryOverlay(size: librarySize, lift: -7 * shrink * (1 - edit), open: openEditor)
                     .opacity(Double(min(1, max(0, shrink)) * (1 - edit)))
             }
@@ -65,12 +69,13 @@ struct FaceScreen: View {
                 // only the crown moves the colours, not a finger
                 Color.clear.contentShape(Rectangle())
             }
+            if stage == .light { LightOverlay(mode: driver.light) }
         }
         .frame(width: 162, height: 197)
         .contentShape(Rectangle())
-        .onTapGesture {
-            if stage == .library { backToFace() }
-        }
+        .gesture(TapGesture(count: stage == .face ? 2 : 1).onEnded {
+            if stage == .face { openLight() } else if stage == .library { backToFace() }
+        })
         .simultaneousGesture(hold)
         .onChange(of: holding) { _, now in now ? held() : released() }
     }
@@ -86,7 +91,13 @@ struct FaceScreen: View {
         let lift = -7 * shrink * (1 - edit)
         return FlowPicture(screen: driver.screen)
         .frame(width: 162, height: 197)
-        .clipShape(RoundedRectangle(cornerRadius: stage == .face ? 0 : 37 - 9 / size, style: .continuous))
+        .overlay {
+            // it goes while the face shrinks
+            FocusBadge(dimmed: dimmed, hidden: stage == .light)
+                .opacity(Double(1 - min(1, max(0, shrink))))
+                .accessibilityHidden(shrink > 0)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: stage == .face || stage == .light ? 0 : 37 - 9 / size, style: .continuous))
         .scaleEffect(breathing ? 0.94 : 1)
         .animation(breathing ? .timingCurve(0.3333, 0, 0.6667, 1, duration: 0.6).repeatForever(autoreverses: true)
                              : .easeOut(duration: 0.2), value: breathing)
@@ -102,9 +113,11 @@ struct FaceScreen: View {
         if dimmed {
             driver.still(at: Date())
         } else if phase == .background {
+            driver.light.close()
             driver.pause()
         } else {
             driver.run()
+            if phase == .active { FocusNow.shared.look() }
         }
     }
 
@@ -119,6 +132,7 @@ struct FaceScreen: View {
     }
 
     private func held() {
+        guard stage != .light else { return }
         WKInterfaceDevice.current().play(.click)
         switch stage {
         case .face:
@@ -128,6 +142,8 @@ struct FaceScreen: View {
             break
         case .editing:
             closeEditor()
+        case .light:
+            break
         }
     }
 
@@ -137,6 +153,11 @@ struct FaceScreen: View {
     }
 
     // MARK: ways in and out
+
+    private func openLight() {
+        stage = .light
+        driver.openLight()
+    }
 
     private func backToFace() {
         withAnimation(.easeInOut(duration: 0.3)) { shrink = 0 } completion: {
@@ -174,6 +195,8 @@ struct FaceScreen: View {
             driver.settle()
             driver.save()
         }
+        // while the watch goes to always-on the digits grow again
+        driver.light.close()
         breathing = false
         prepared = false
         stage = .face

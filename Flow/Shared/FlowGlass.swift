@@ -7,6 +7,13 @@ struct FlowGlass {
         var rows = V2(1, 1)
         /// width of the bright rim in points
         var rim: Float = 1.5
+        /// Light mode (LightPicture.swift), only drawn by FlowCore.c: the point `from` moves to `to`, and around it the digits
+        /// become `small` times as large. In pixels.
+        var small: Float = 1
+        var from = V2(0, 0)
+        var to = V2(0, 0)
+        /// how milky the small glass is
+        var haze: Float = 0
     }
 
     /// per glass pixel: its place, where it looks (pixels), the blur level (0 = sharp, 1 = half size, 2 = quarter size),

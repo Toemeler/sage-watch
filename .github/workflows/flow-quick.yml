@@ -1,0 +1,23 @@
+name: Sage Flow quick tests
+
+# The tests that need no Mac: an answer within minutes, also on days when GitHub has no Mac free. Nothing is built here.
+on:
+  push:
+    branches: [flow-face]
+    paths: ["Flow/**", ".github/workflows/flow-quick.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: flow-quick-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quick:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash Flow/Perf/quick_linux.sh

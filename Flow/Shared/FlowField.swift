@@ -12,6 +12,8 @@ final class FlowField: @unchecked Sendable {
     let style: FlowStyle
     /// one large number instead of two rows
     let single: Bool
+    /// the right and the upper end of the digits, in pixels: from there the light mode makes them small
+    private(set) var corner = V2(Float(width), 0)
 
     init(hour: Int, minute: Int, style: FlowStyle, outlines: FlowOutlines? = FlowOutlines.shared) {
         let n = Self.width * Self.height
@@ -29,6 +31,14 @@ final class FlowField: @unchecked Sendable {
             for piece in FlowLayout.pieces(hour: hour, minute: minute, style: style) { add(piece) }
         }
         face()
+        var right = -1, top = Self.height
+        for y in 0..<Self.height {
+            let row = d + y * Self.width
+            guard let last = (0..<Self.width).last(where: { row[$0] < 0 }) else { continue }
+            right = max(right, last)
+            top = min(top, y)
+        }
+        if right >= 0 { corner = V2(Float(right + 1), Float(top)) }
     }
 
     deinit {

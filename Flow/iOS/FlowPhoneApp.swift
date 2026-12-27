@@ -1,8 +1,11 @@
 import SwiftUI
 
-/// The iPhone app only brings the face to the watch, and shows what it looks like.
+/// The iPhone app brings the face to the watch, shows what it looks like, and passes on what the watch tells the lamp.
 @main
 struct FlowPhoneApp: App {
+    /// also when the system starts the app in the background because the watch asks for the lamp
+    init() { FlowPhoneLink.shared.begin() }
+
     var body: some Scene {
         WindowGroup { PhoneScreen() }
     }
@@ -11,6 +14,7 @@ struct FlowPhoneApp: App {
 private struct PhoneScreen: View {
     @StateObject private var preview = Preview()
     @Environment(\.scenePhase) private var phase
+    @State private var lamp = false
 
     private var build: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "" }
 
@@ -32,6 +36,16 @@ private struct PhoneScreen: View {
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
+            Button { lamp = true } label: {
+                HStack {
+                    Label("Licht", systemImage: "lightbulb").font(.headline)
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                }
+                .padding(18)
+                .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color(white: 0.1)))
+            }
+            .buttonStyle(.plain)
             Text("Build \(build)")
                 .font(.caption2)
                 .foregroundStyle(.tertiary)
@@ -40,6 +54,8 @@ private struct PhoneScreen: View {
         .preferredColorScheme(.dark)
         .onAppear { preview.run() }
         .onChange(of: phase) { _, now in now == .active ? preview.run() : preview.pause() }
+        .sheet(isPresented: $lamp) { FlowLampPage(bulb: .mine) }
+        .modifier(SwitchScan(page: $lamp))
     }
 }
 

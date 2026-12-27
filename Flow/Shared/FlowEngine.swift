@@ -21,6 +21,8 @@ final class FlowEngine: @unchecked Sendable {
     private var sleptAt: Double?
     /// while the look is being changed the light stands still, like Apple's
     private var editing = false
+    /// the light mode, as long as something of it is on the screen
+    private var lamp: LightMotion?
     private var warm = false
     private var clock: (second: Double, now: FlowTime, soon: FlowTime)?
 
@@ -43,6 +45,7 @@ final class FlowEngine: @unchecked Sendable {
     /// asked once per picture, on the queue of the engine: how the wrist pushes the light
     func set(wrist: (() -> V2)?) { queue.async { self.wrist = wrist } }
     func set(editing: Bool) { queue.async { self.editing = editing } }
+    func set(lamp: LightMotion) { queue.async { self.lamp = lamp } }
 
     /// for the tests: the time on the screen, and how many pictures had to wait for their digits
     var digits: (time: FlowTime?, waited: Int) { queue.sync { (shown?.time, waited) } }
@@ -146,8 +149,17 @@ final class FlowEngine: @unchecked Sendable {
         let look = self.look
         let shape = field(Key(time: times(date).now, style: look.shownStyle), moving: moving)
         let setup = FlowGlass.Setup(rows: rows, rim: 1.5 + 0.5 * dimmed)
-        renderer.draw(light: light, field: shape, look: look, setup: setup, dimmed: dimmed)
+        renderer.draw(light: light, field: shape, look: look, setup: setup, dimmed: dimmed, lamp: lampNow(moving, dimmed))
         if let image = renderer.image() { hand(over: image) }
+    }
+
+    private func lampNow(_ moving: Bool, _ dimmed: Float) -> LightPicture? {
+        guard let motion = lamp else { return nil }
+        let t = Self.now
+        if moving, motion.visible(at: t) { return motion.picture(at: t, shown: 1 - dimmed) }
+        // gone, until it opens again
+        lamp = nil
+        return nil
     }
 
     /// If the main thread is busy for a while, it then gets only the newest picture, not all that came in between.
