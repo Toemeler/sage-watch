@@ -18,3 +18,5 @@ func stages(_ name: String, _ light: FlowLight, _ r: FlowRenderer) {
         }
     }
 }
+
+func lightMode(_ light: FlowLight, _ r: FlowRenderer, _ field: FlowField, _ look: FlowLook) {}

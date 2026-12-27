@@ -127,6 +127,8 @@ struct Bench {
             _ = renderer.image()
         }
 
+        lightMode(light, renderer, fields[.one]!, l)
+
         var text = "| step | mean ms | best ms |\n|---|---|---|\n"
         for r in rows { text += "| \(r.name) | \(String(format: "%.3f", r.mean)) | \(String(format: "%.3f", r.best)) |\n" }
         print(text)

@@ -18,8 +18,8 @@ build() { # label, folder, more settings
 copy() { # label, commit: that version in its own folder, with the tools it needs to be measured
   git worktree add -f "$NOW/../../flow-$1" "$2" >/dev/null 2>&1 || return 1
   cp WatchUITests/PerfUITests.swift "$NOW/../../flow-$1/Flow/WatchUITests/"
-  # the only change to the app: the always-on switch for the simulator, as it was before the battery log
-  git show 0570947:Flow/Watch/FlowApp.swift > "$NOW/../../flow-$1/Flow/Watch/FlowApp.swift"
+  # the only change to the app, and only where it is missing: the always-on switch for the simulator
+  grep -q flow.alwaysOn "$NOW/../../flow-$1/Flow/Watch/FlowApp.swift" || git show 0570947:Flow/Watch/FlowApp.swift > "$NOW/../../flow-$1/Flow/Watch/FlowApp.swift"
   (cd "$NOW/../../flow-$1/Flow" && xcodegen generate --quiet)
 }
 folder() { [ "$1" = now ] && echo "$NOW" || echo "$NOW/../../flow-$1/Flow"; }

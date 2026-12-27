@@ -93,7 +93,7 @@ jobs:
           xcrun simctl bootstatus "$W" -b | tail -2
           wait $B
       - name: Old and new version, one after the other
-        run: bash Perf/simulator.sh "$W" ${{ contains(github.event.head_commit.message, '[sim log]') && '0570947' || 'fd4cd57' }}
+        run: bash Perf/simulator.sh "$W" ${{ contains(github.event.head_commit.message, '[sim log]') && '0570947' || contains(github.event.head_commit.message, '[sim face]') && '236d86c' || 'fd4cd57' }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:

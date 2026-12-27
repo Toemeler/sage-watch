@@ -7,9 +7,10 @@ Nothing here ends up in the normal app. The workflow `flow-perf.yml` runs on bra
 | Picture calculation | `bench.sh`: old and new sources as a Mac program, on the same machine; commit message with `[mac]` | processor ms per frame and per step, and the difference of 56 pictures |
 | The same without a Mac | `bench_linux.sh`: on an ARM Linux machine, ready within a minute; with every push | the same pictures; the times are those of a server chip |
 | Battery log | `log_linux.sh`: its unit tests on Linux; with every push | whether sums, charging, restarts, size limit and damaged files are right |
-| Running app | `simulator.sh`: 40 mm watch simulator; commit message with `[sim]`, or `[sim log]` to compare with the app before the battery log | processor ms per second, wake-ups, memory, display server; awake, always-on, Bearbeiten |
+| Running app | `simulator.sh`: 40 mm watch simulator; commit message with `[sim]`, `[sim log]` (compared with the app before the battery log) or `[sim face]` (before the light mode and the battery log) | processor ms per second, wake-ups, memory, display server; awake, always-on, Bearbeiten |
 
-The old version is always the commit in `BASE` (fd4cd57, the state of flow-face before the faster drawing).
+The old versions are the commits in `files.sh`: `BASE` (fd4cd57, before the faster drawing) and `FACE` (236d86c, before the light mode and
+the battery log). `files.sh` also names the files the drawing needs. A new file of the app does not belong there unless the drawing uses it.
 
 None of these is about the battery of the watch. They show how much less there is to calculate.
 
