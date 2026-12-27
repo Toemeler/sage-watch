@@ -174,16 +174,19 @@ final class LightMode {
         control.use(control.presets[i])
     }
 
-    /// The crown, steps up are positive: 1 % when it is turned slowly, up to 4 % when it is spun. It never switches off;
-    /// turning up while the lamp is off starts from the darkest.
-    func turn(_ steps: Double) {
+    /// the crown of the watch, in full turns
+    func turn(turns: Double) { turn(turns * L.crownClicks, reach: L.crownTurn / (L.crownClicks * L.crownStep[0])) }
+
+    /// The crown, steps up are positive: 1 % when it is turned slowly, up to 4 % when it is spun, or `reach` times as much. It
+    /// never switches off; turning up while the lamp is off starts from the darkest.
+    func turn(_ steps: Double, reach: Double = 1) {
         guard active, steps != 0 else { return }
         touch()
         let t = Self.now, dt = t - turned, fast = abs(steps) / min(1, max(0.016, dt))
         turned = t
         pace = dt > 0.4 ? fast : 0.6 * pace + 0.4 * fast
         let spin = min(1, max(0, (pace - L.crownSpeed[0]) / (L.crownSpeed[1] - L.crownSpeed[0])))
-        change(steps * (L.crownStep[0] + (L.crownStep[1] - L.crownStep[0]) * spin))
+        change(reach * steps * (L.crownStep[0] + (L.crownStep[1] - L.crownStep[0]) * spin))
     }
 
     /// VoiceOver's way to make it brighter or darker

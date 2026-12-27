@@ -157,16 +157,21 @@ struct FlowSwitchWay: LampWay {
         var color: One?
 
         /// the lamp has had time enough for what it was asked last
-        var settled: Bool { (now ?? 0) - (light?.at ?? 0) > (LightDesign.lampAsks.last ?? 0) * 1000 - 100 }
+        var settled: Bool {
+            let time: Double = now ?? 0, asked: Double = light?.at ?? 0, last: Double = LightDesign.lampAsks.last ?? 0
+            return time - asked > last * 1000 - 100
+        }
         /// What counts is what the lamp says: if it is newer, or if it has had time enough and did not do it, without power for example.
         var real: Bool {
             guard let said = seen?.at, said > 0 else { return false }
-            return said >= light?.at ?? 0 || settled
+            let asked: Double = light?.at ?? 0
+            return said >= asked || settled
         }
 
         func does(_ wish: LampState) -> Bool {
             guard let seen, (seen.at ?? 0) > 0, seen.on == wish.on else { return false }
-            return !seen.on || (wish.level.map { abs(seen.brightness - $0) < 3 } ?? true)
+            guard seen.on, let level = wish.level else { return true }
+            return abs(seen.brightness - level) < 3
         }
     }
 

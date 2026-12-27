@@ -69,6 +69,12 @@ enum LightDesign {
     static let crownStep = [0.01, 0.04]
     static let crownSpeed = [5.0, 16]
     static let crownRest = 0.35
+    /// The real crown, the window only has a wheel: a calm full turn changes so much, a fast one up to four times as much.
+    /// It counts as so many clicks of the wheel: calm is up to 0.7 turns a second, fast from 2.3 on.
+    static let crownTurn = 0.3
+    static let crownClicks = 7.0
+    /// so many steps watchOS counts in a full turn (sensitivity "high", measured in the simulator)
+    static let crownSteps = 20.0
 
     // the lamp
     static let fresh = 30.0

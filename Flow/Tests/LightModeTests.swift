@@ -260,6 +260,34 @@ final class LightModeTests: XCTestCase {
         XCTAssertEqual(m.level, 0.11, accuracy: 0.0001, "from off it starts from the darkest")
     }
 
+    /// a full turn of the real crown: calm about 30 %, spun about 100 %
+    @MainActor
+    func testAFullTurn() async throws {
+        for (seconds, least, most) in [(2.0, 0.28, 0.4), (0.35, 0.8, 1.21)] {
+            let lamp = Pretend(LampState(on: true, level: 10, tint: .white(2700))), m = mode(lamp)
+            try await opened(m)
+            try await wait("known") { m.known }
+            let start = Date()
+            var turned = 0.0, sum = 0.0
+            while turned < 1 {
+                try await Task.sleep(nanoseconds: 15_000_000)
+                let now = min(1, Date().timeIntervalSince(start) / seconds), before = m.level
+                m.turn(turns: now - turned)
+                sum += m.level - before
+                turned = now
+                // room to go on, it ends at 100 %
+                if m.level > 0.6 {
+                    let back = m.level
+                    m.adjust(-0.4)
+                    XCTAssertLessThan(m.level, back)
+                }
+            }
+            XCTAssertGreaterThan(sum, least, "in \(seconds) s")
+            XCTAssertLessThan(sum, most, "in \(seconds) s")
+            m.close()
+        }
+    }
+
     /// turned before anybody knows how bright the lamp is
     @MainActor
     func testTurnedBeforeItIsKnown() async throws {

@@ -29,7 +29,7 @@ struct LightOverlay: View {
                               isHapticFeedbackEnabled: false, onChange: { event in
             let steps = event.offset - turned
             turned = event.offset
-            mode.turn(steps)
+            mode.turn(turns: steps / L.crownSteps)
         }, onIdle: {
             #if targetEnvironment(simulator)
             FlowSmooth.shared.crown(turned, mode.level)
