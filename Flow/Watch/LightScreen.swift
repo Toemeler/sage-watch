@@ -25,12 +25,16 @@ struct LightOverlay: View {
         .focused($focused)
         .focusEffectDisabled()
         // no clicks: the lamp makes no sound and no vibration
-        .digitalCrownRotation(detent: $crown, from: -10_000, through: 10_000, by: 1, sensitivity: .medium, isContinuous: false,
+        .digitalCrownRotation(detent: $crown, from: -10_000, through: 10_000, by: 1, sensitivity: .high, isContinuous: false,
                               isHapticFeedbackEnabled: false, onChange: { event in
             let steps = event.offset - turned
             turned = event.offset
             mode.turn(steps)
-        }, onIdle: {})
+        }, onIdle: {
+            #if targetEnvironment(simulator)
+            FlowSmooth.shared.crown(turned, mode.level)
+            #endif
+        })
         .digitalCrownAccessory(.hidden)
         .onAppear { focused = true }
         // it may have come too early for the crown

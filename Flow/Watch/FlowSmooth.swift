@@ -43,6 +43,11 @@ final class FlowSmooth: ObservableObject {
         if on { lines.append(String(format: "not listening yet: list at %.2f, colour %.2f", now, start)) }
     }
 
+    /// the crown rests in the light mode: so many steps since it opened, and how bright that is
+    func crown(_ steps: Double, _ level: Double) {
+        if on { lines.append(String(format: "crown rests at %.2f steps, %.0f %%", steps, 100 * level)) }
+    }
+
     private func begin(_ name: String) {
         guard on else { return }
         measuring = (name, Self.now + 1.5, recent.map { $0.pause }.max() ?? 0)

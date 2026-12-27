@@ -93,9 +93,8 @@ struct FaceScreen: View {
         .frame(width: 162, height: 197)
         .overlay {
             // it goes while the face shrinks
-            FocusBadge(dimmed: dimmed, hidden: stage == .light)
+            FocusBadge(dimmed: dimmed, hidden: stage == .light, spoken: stage == .face)
                 .opacity(Double(1 - min(1, max(0, shrink))))
-                .accessibilityHidden(shrink > 0)
         }
         .clipShape(RoundedRectangle(cornerRadius: stage == .face || stage == .light ? 0 : 37 - 9 / size, style: .continuous))
         .scaleEffect(breathing ? 0.94 : 1)

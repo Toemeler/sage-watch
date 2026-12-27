@@ -276,6 +276,24 @@ final class FlowWatchUITests: XCTestCase {
         expect(lamp: "unbekannt")
     }
 
+    /// how far a turn of the crown goes in the light mode, for the feel of it: only measured
+    func testCrownInTheLightMode() {
+        continueAfterFailure = true
+        launch(["-flow.lamp", "answers", "-flow.away", "60", "-flow.smooth", "YES"])
+        openLight()
+        expect(lamp: "aus")
+        at(81, 109).tap()
+        expect(lamp: "an, 70 %")
+        var said: [String] = []
+        for delta in [-0.25, -0.25, -0.5, 1, -1] {
+            XCUIDevice.shared.rotateDigitalCrown(delta: delta)
+            sleep(2)
+            said.append("\(delta) turns: \(level()) %")
+        }
+        XCTAssertNotEqual(said.first, "-0.25 turns: 70 %")
+        note("crown-steps", (said + [app.staticTexts["smooth"].label]).joined(separator: "\n"))
+    }
+
     /// The symbol of the Focus: on the face, not in the library and not in the light mode, darker in always-on. The simulator
     /// has no Focus from an iPhone, so the test says which one is on.
     func testFocusIcon() {
@@ -285,13 +303,13 @@ final class FlowWatchUITests: XCTestCase {
         XCTAssertTrue(badge.waitForExistence(timeout: 5))
         shot("30-focus-work")
         openLibrary()
-        XCTAssertFalse(badge.exists)
+        XCTAssertFalse(badge.exists, "not on the small face")
         shot("31-focus-library")
         leaveLibrary()
         XCTAssertTrue(badge.waitForExistence(timeout: 5))
         openLight()
         sleep(1)
-        XCTAssertFalse(badge.exists)
+        XCTAssertFalse(badge.exists, "not in the light mode")
         shot("32-focus-light-mode")
         at(140, 25).tap()
         XCTAssertTrue(badge.waitForExistence(timeout: 5))
@@ -299,6 +317,6 @@ final class FlowWatchUITests: XCTestCase {
         shot("33-focus-always-on")
         launch()
         shot("34-no-focus")
-        XCTAssertFalse(app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Fokus'")).firstMatch.exists)
+        XCTAssertFalse(app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Fokus'")).firstMatch.exists, "no Focus, no symbol")
     }
 }

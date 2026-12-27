@@ -50,6 +50,8 @@ struct FocusBadge: View {
     let dimmed: Bool
     /// the light mode is open
     let hidden: Bool
+    /// VoiceOver finds it: only on the plain face
+    let spoken: Bool
 
     @State private var shown: FocusIcon?
     @State private var there = 0.0
@@ -62,9 +64,13 @@ struct FocusBadge: View {
             if let shown {
                 symbol(shown)
                     .transition(.identity)
-                    .accessibilityElement()
-                    .accessibilityLabel("Fokus \(shown.name)")
-                    .accessibilityHidden(hidden)
+                    .accessibilityHidden(true)
+                if spoken {
+                    Color.clear
+                        .frame(width: 30, height: F.bottom)
+                        .accessibilityElement()
+                        .accessibilityLabel("Fokus \(shown.name)")
+                }
             }
         }
         // no larger than needed: it lies above a picture that changes 30 times a second
