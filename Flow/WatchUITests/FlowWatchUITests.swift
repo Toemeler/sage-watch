@@ -58,6 +58,26 @@ final class FlowWatchUITests: XCTestCase {
         XCTAssertFalse(edit.exists, "a tap goes back to the face")
     }
 
+    private func at(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate {
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0)).withOffset(CGVector(dx: x, dy: y))
+    }
+
+    private var lever: XCUIElement { app.buttons["Licht"] }
+
+    /// what VoiceOver says about the switch, as soon as it is that
+    private func expect(lamp: String, within seconds: TimeInterval = 8, line: UInt = #line) {
+        let said = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value BEGINSWITH %@", lamp), object: lever)
+        XCTAssertEqual(XCTWaiter.wait(for: [said], timeout: seconds), .completed,
+                       "expected \(lamp), it is \(lever.exists ? lever.value as? String ?? "" : "closed")", line: line)
+    }
+
+    private func level() -> Int { (lever.value as? String).map { $0.filter(\.isNumber) }.flatMap { Int($0) } ?? -1 }
+
+    private func openLight() {
+        at(81, 98).doubleTap()
+        XCTAssertTrue(lever.waitForExistence(timeout: 5), "a double tap opens the light mode")
+    }
+
     /// all texts of the editor, read at one single moment: only the title and the name of the colour
     private func editor() -> [String] {
         guard let all = try? app.snapshot() else { return ["app gone"] }
@@ -185,5 +205,119 @@ final class FlowWatchUITests: XCTestCase {
         let steps = lines.filter { $0.hasPrefix("turning") }.compactMap { $0.split(separator: " ").compactMap { Int($0) }.last }
         XCTAssertEqual(steps.count, 2, text)
         XCTAssertGreaterThan(steps.min() ?? 0, 3, "the colour glides, it does not jump")
+    }
+
+    /// The light mode with a pretended lamp: double tap, switch, colour, crown, and out with a tap on the time.
+    func testLightMode() {
+        continueAfterFailure = true
+        launch(["-flow.lamp", "answers", "-flow.away", "60", "-flow.color", "hero02"])
+        app.tap()
+        sleep(1)
+        XCTAssertFalse(lever.exists, "one tap does nothing")
+        openLight()
+        expect(lamp: "aus")
+        sleep(1)
+        shot("20-light-off")
+        at(81, 109).tap()
+        expect(lamp: "an, 70 %", within: 3)
+        sleep(2)
+        shot("21-light-on")
+        // the fourth of five colours
+        at(108.9, 168).tap()
+        XCTAssertTrue(app.buttons["Kaltweiß"].waitForExistence(timeout: 3))
+        sleep(2)
+        XCTAssertTrue(app.buttons["Kaltweiß"].isSelected)
+        XCTAssertFalse(app.buttons["Kerzenlicht"].isSelected)
+        shot("22-light-colour")
+        XCUIDevice.shared.rotateDigitalCrown(delta: 0.3)
+        shot("23-light-crown")
+        sleep(1)
+        let up = level()
+        XCTAssertGreaterThan(up, 70, "the crown makes it brighter")
+        turn(-0.15)
+        sleep(1)
+        let down = level()
+        XCTAssertLessThan(down, up, "and darker")
+        note("light-crown", "0.3 turns up: 70 to \(up) %, 0.15 turns down: \(down) %")
+        // holding does not open the small face here
+        at(20, 40).press(forDuration: 1.2)
+        sleep(1)
+        XCTAssertFalse(edit.exists)
+        XCTAssertTrue(lever.exists)
+        // swiped to the other side
+        at(110, 109).press(forDuration: 0.05, thenDragTo: at(50, 109))
+        expect(lamp: "aus")
+        sleep(2)
+        shot("24-light-off-again")
+        at(140, 25).tap()
+        sleep(2)
+        XCTAssertFalse(lever.exists, "a tap on the time closes it")
+        shot("25-light-closed")
+        // the face works as before
+        openLibrary()
+        leaveLibrary()
+    }
+
+    /// it closes by itself, also when nobody touches it, and says when the lamp does not answer
+    func testLightModeByItself() {
+        continueAfterFailure = true
+        launch(["-flow.lamp", "answers", "-flow.smooth", "YES"])
+        openLight()
+        sleep(12)
+        XCTAssertFalse(lever.exists, "closed after a while")
+        let text = app.staticTexts["smooth"].label
+        note("smooth-light", text)
+        XCTAssertTrue(text.contains("light mode"), text)
+
+        launch(["-flow.lamp", "fails", "-flow.away", "60"])
+        openLight()
+        XCTAssertTrue(app.staticTexts["!"].waitForExistence(timeout: 12), "the lamp does not answer")
+        shot("26-light-no-answer")
+        expect(lamp: "unbekannt")
+    }
+
+    /// how far a turn of the crown goes in the light mode, for the feel of it
+    func testCrownInTheLightMode() {
+        continueAfterFailure = true
+        launch(["-flow.lamp", "answers", "-flow.away", "60", "-flow.smooth", "YES"])
+        openLight()
+        expect(lamp: "aus")
+        at(81, 109).tap()
+        expect(lamp: "an, 70 %")
+        var said: [String] = []
+        for delta in [-0.25, -0.25, -0.5, 1, -1] {
+            XCUIDevice.shared.rotateDigitalCrown(delta: delta)
+            sleep(2)
+            // a quarter of a turn: 7 % when it is calm, 30 % when it is fast
+            if said.isEmpty { XCTAssertTrue((35...68).contains(level()), "from 70 % to \(level()) %") }
+            said.append("\(delta) turns: \(level()) %")
+        }
+        note("crown-steps", (said + [app.staticTexts["smooth"].label]).joined(separator: "\n"))
+    }
+
+    /// The symbol of the Focus: on the face, not in the library and not in the light mode, darker in always-on. The simulator
+    /// has no Focus from an iPhone, so the test says which one is on.
+    func testFocusIcon() {
+        continueAfterFailure = true
+        let badge = app.descendants(matching: .any)["Fokus Arbeiten"]
+        launch(["-flow.focus", "work", "-flow.lamp", "answers", "-flow.away", "60"])
+        XCTAssertTrue(badge.waitForExistence(timeout: 5))
+        shot("30-focus-work")
+        openLibrary()
+        XCTAssertFalse(badge.exists, "not on the small face")
+        shot("31-focus-library")
+        leaveLibrary()
+        XCTAssertTrue(badge.waitForExistence(timeout: 5))
+        openLight()
+        sleep(1)
+        XCTAssertFalse(badge.exists, "not in the light mode")
+        shot("32-focus-light-mode")
+        at(140, 25).tap()
+        XCTAssertTrue(badge.waitForExistence(timeout: 5))
+        launch(["-flow.focus", "moon", "-flow.alwaysOn", "YES"])
+        shot("33-focus-always-on")
+        launch()
+        shot("34-no-focus")
+        XCTAssertFalse(app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Fokus'")).firstMatch.exists, "no Focus, no symbol")
     }
 }

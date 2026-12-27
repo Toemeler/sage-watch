@@ -5,6 +5,9 @@ import Foundation
 final class FlowField: @unchecked Sendable {
     static let width = 324, height = 394
     static let far: Float = 99
+    /// So far around a digit without exact outlines the distance is known, points. The small time throws a shadow on the glass
+    /// that needs 14, the digits themselves only 1.
+    private static let reach: Float = 16
 
     let d: UnsafeMutablePointer<Float>
     let nx: UnsafeMutablePointer<Float>
@@ -12,6 +15,8 @@ final class FlowField: @unchecked Sendable {
     let style: FlowStyle
     /// one large number instead of two rows
     let single: Bool
+    /// the right and the upper end of the digits, in pixels: from there the light mode makes them small
+    private(set) var corner = V2(Float(width), 0)
 
     init(hour: Int, minute: Int, style: FlowStyle, outlines: FlowOutlines? = FlowOutlines.shared) {
         let n = Self.width * Self.height
@@ -29,6 +34,14 @@ final class FlowField: @unchecked Sendable {
             for piece in FlowLayout.pieces(hour: hour, minute: minute, style: style) { add(piece) }
         }
         face()
+        var right = -1, top = Self.height
+        for y in 0..<Self.height {
+            let row = d + y * Self.width
+            guard let last = (0..<Self.width).last(where: { row[$0] < 0 }) else { continue }
+            right = max(right, last)
+            top = min(top, y)
+        }
+        if right >= 0 { corner = V2(Float(right + 1), Float(top)) }
     }
 
     deinit {
@@ -40,8 +53,9 @@ final class FlowField: @unchecked Sendable {
     private struct Hit { var d: Float; var n: V2 }
 
     private func fill(from lo: V2, to hi: V2, _ measure: (V2) -> Hit) {
-        let x0 = max(0, Int((lo.x - 2) * 2)), x1 = min(Self.width - 1, Int((hi.x + 2) * 2))
-        let y0 = max(0, Int((lo.y - 2) * 2)), y1 = min(Self.height - 1, Int((hi.y + 2) * 2))
+        let r = Self.reach
+        let x0 = max(0, Int((lo.x - r) * 2)), x1 = min(Self.width - 1, Int((hi.x + r) * 2))
+        let y0 = max(0, Int((lo.y - r) * 2)), y1 = min(Self.height - 1, Int((hi.y + r) * 2))
         guard x0 <= x1, y0 <= y1 else { return }
         for y in y0...y1 {
             for x in x0...x1 {
@@ -109,8 +123,9 @@ final class FlowField: @unchecked Sendable {
 
     /// Strokes that cross are one piece of glass: find the common outline first, then measure from that outline.
     private func melt(from lo: V2, to hi: V2, _ measure: (V2) -> Hit) {
-        let x0 = max(0, Int((lo.x - 2) * 2)), x1 = min(Self.width - 1, Int((hi.x + 2) * 2))
-        let y0 = max(0, Int((lo.y - 2) * 2)), y1 = min(Self.height - 1, Int((hi.y + 2) * 2))
+        let r = Self.reach
+        let x0 = max(0, Int((lo.x - r) * 2)), x1 = min(Self.width - 1, Int((hi.x + r) * 2))
+        let y0 = max(0, Int((lo.y - r) * 2)), y1 = min(Self.height - 1, Int((hi.y + r) * 2))
         guard x0 < x1, y0 < y1 else { return }
         let w = x1 - x0 + 1, h = y1 - y0 + 1
         func place(_ x: Int, _ y: Int) -> V2 { V2((Float(x0 + x) + 0.5) / 2, (Float(y0 + y) + 0.5) / 2) }
@@ -162,7 +177,7 @@ final class FlowField: @unchecked Sendable {
         guard !from.isEmpty else { return }
         let outline = FlowPath(from: from, to: to)
         for y in 0..<h {
-            for x in 0..<w where rough[y * w + x] < 2.5 {
+            for x in 0..<w where rough[y * w + x] < r {
                 let hit = outline.nearest(place(x, y))
                 let e = rough[y * w + x] < 0 ? -hit.distance : hit.distance
                 let i = (y0 + y) * Self.width + x0 + x

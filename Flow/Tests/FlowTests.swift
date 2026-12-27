@@ -1,5 +1,6 @@
 import ImageIO
 import SwiftUI
+import WatchConnectivity
 import UniformTypeIdentifiers
 import UIKit
 import XCTest
@@ -256,6 +257,23 @@ final class FlowTests: XCTestCase {
         }
     }
 
+    /// the shadow of the small time reaches 14 points far: until there the distance has no jump, or there would be dark boxes
+    func testDistanceReachesFar() {
+        let w = FlowField.width, h = FlowField.height
+        for (hour, minute, style) in [(10, 57, FlowStyle.one), (23, 46, .two), (10, 0, .one)] {
+            let f = FlowField(hour: hour, minute: minute, style: style)
+            var worst: Float = 0
+            for y in 0..<(h - 1) {
+                for x in 0..<(w - 1) {
+                    let i = y * w + x, here = f.d[i], right = f.d[i + 1], down = f.d[i + w]
+                    if min(here, right) < 14 { worst = max(worst, abs(here - right)) }
+                    if min(here, down) < 14 { worst = max(worst, abs(here - down)) }
+                }
+            }
+            XCTAssertLessThan(worst, 1.5, "\(hour):\(minute)")
+        }
+    }
+
     func testDigitsStayOnScreenAndApart() {
         for style in FlowStyle.allCases {
             for minute in 0..<60 {
@@ -346,6 +364,33 @@ final class FlowTests: XCTestCase {
         XCTAssertGreaterThan(length(w.push), 0.1)
         for _ in 0..<120 { w.add(x: 0.2, y: 0.2) }
         XCTAssertLessThan(length(w.push), 0.05)
+    }
+
+    /// An app can have only one connection to the watch. The lamp and the battery log share it.
+    func testOneConnectionForLampAndLog() throws {
+        guard WCSession.isSupported() else { throw XCTSkip("no WatchConnectivity") }
+        XCTAssertTrue(WCSession.default.delegate === FlowPhoneLink.shared)
+        for s in ["session:didReceiveMessage:replyHandler:", "session:didReceiveFile:", "session:activationDidCompleteWithState:error:"] {
+            XCTAssertTrue(FlowPhoneLink.shared.responds(to: NSSelectorFromString(s)), s)
+        }
+    }
+
+    /// a file from the watch, as it arrives on the iPhone
+    func testLogArrives() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var a = FlowEntry(), b = FlowEntry()
+        (a.number, a.time, a.event, a.battery) = (1, 1_767_000_000, .start, 80)
+        (b.number, b.time, b.event, b.battery, b.awake) = (2, 1_767_007_200, .tick, 70, 7200)
+        let sent = folder.appendingPathComponent("sent.csv")
+        try FlowLogFile.text([a, b]).write(to: sent)
+        let inbox = FlowInbox(file: FlowLogFile(url: folder.appendingPathComponent("here.csv"), limit: 100_000))
+        for _ in 1...2 { inbox.take(sent) }     // twice does no harm
+        try FileManager.default.removeItem(at: sent)
+        for _ in 0..<50 where inbox.summary == nil { RunLoop.main.run(until: Date().addingTimeInterval(0.1)) }
+        XCTAssertEqual(try XCTUnwrap(inbox.summary?.front.perHour), 5, accuracy: 0.001)
+        XCTAssertEqual(inbox.file.entries().count, 2)
     }
 
     func testLogStaysOutOfBackups() throws {

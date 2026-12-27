@@ -1,9 +1,14 @@
 import SwiftUI
 
-/// The iPhone app brings the face to the watch, shows what it looks like, and what the battery log of the watch says.
+/// The iPhone app brings the face to the watch, shows what it looks like, passes on what the watch tells the lamp, and shows
+/// what the battery log of the watch says.
 @main
 struct FlowPhoneApp: App {
-    init() { FlowInbox.shared.begin() }
+    /// also when the system starts the app in the background, because the watch asks for the lamp or sends its log
+    init() {
+        FlowPhoneLink.shared.begin()
+        FlowInbox.shared.begin()
+    }
 
     var body: some Scene {
         WindowGroup { PhoneScreen() }
@@ -14,6 +19,7 @@ private struct PhoneScreen: View {
     @StateObject private var preview = Preview()
     @ObservedObject private var inbox = FlowInbox.shared
     @Environment(\.scenePhase) private var phase
+    @State private var lamp = false
 
     private var build: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "" }
 
@@ -28,6 +34,8 @@ private struct PhoneScreen: View {
                 now == .active ? preview.run() : preview.pause()
                 if now == .active { inbox.ask() }
             }
+            .sheet(isPresented: $lamp) { FlowLampPage(bulb: .mine) }
+            .modifier(SwitchScan(page: $lamp))
     }
 
     private var content: some View {
@@ -48,6 +56,16 @@ private struct PhoneScreen: View {
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
+            Button { lamp = true } label: {
+                HStack {
+                    Label("Licht", systemImage: "lightbulb").font(.headline)
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                }
+                .padding(18)
+                .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color(white: 0.1)))
+            }
+            .buttonStyle(.plain)
             FlowBattery(summary: inbox.summary, file: inbox.file.url)
             Text("Build \(build)")
                 .font(.caption2)

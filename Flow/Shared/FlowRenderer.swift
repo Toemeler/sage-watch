@@ -100,8 +100,8 @@ final class FlowRenderer {
         return UInt32(q.x) | UInt32(q.y) << 8 | UInt32(q.z) << 16 | 0xFF00_0000
     }
 
-    /// `dimmed`: 0 awake, 1 always-on
-    func draw(light: FlowLight, field: FlowField, look: FlowLook, setup: FlowGlass.Setup, dimmed: Float) {
+    /// `dimmed`: 0 awake, 1 always-on. `lamp`: the light mode, while it is there
+    func draw(light: FlowLight, field: FlowField, look: FlowLook, setup: FlowGlass.Setup, dimmed: Float, lamp: LightPicture? = nil) {
         var colours = look
         colours.style = .one
         colours.nextStyle = .one
@@ -114,14 +114,21 @@ final class FlowRenderer {
         }
         turnPage()
         background(light, part: (1 - look.cover) * (1 - dimmed))
-        guard Self.quick else { return model(field, setup, ink: look.ink) }
-        if glassField !== field || glassSetup != setup {
-            glass(field, setup)
+        guard Self.quick || lamp != nil else { return model(field, setup, ink: look.ink) }
+        var shape = setup
+        if var lamp {
+            flow_painter_glow(painter, &lamp.look, page.pixels)
+            shape.shrink(lamp.open, corner: field.corner)
+        }
+        if glassField !== field || glassSetup != shape {
+            glass(field, shape)
             glassField = field
-            glassSetup = setup
+            glassSetup = shape
         }
         levels()
+        if shape.small < 1 { flow_painter_shade(painter, shape.haze, shape.small, page.pixels) }
         digits(ink: look.ink)
+        if var lamp { flow_painter_switch(painter, &lamp.look, lamp.dots, Int32(lamp.dots.count), page.pixels) }
     }
 
     private func turnPage() {
@@ -145,7 +152,8 @@ final class FlowRenderer {
     func glass(_ field: FlowField, _ setup: FlowGlass.Setup) {
         let digits = FlowDigits(upper: setup.rows.x, lower: setup.rows.y, upper_middle: FlowLayout.rowCentres.0 * 2,
                                 lower_middle: FlowLayout.rowCentres.1 * 2, single: field.single ? 1 : 0, rim: setup.rim,
-                                lens: field.style.lens, depth: FlowGlass.lensDepth, spread: FlowGlass.spread)
+                                lens: field.style.lens * setup.small, depth: FlowGlass.lensDepth * setup.small, spread: FlowGlass.spread,
+                                small: setup.small, from_x: setup.from.x, from_y: setup.from.y, to_x: setup.to.x, to_y: setup.to.y, haze: setup.haze)
         flow_painter_glass(painter, field.d, field.nx, field.ny, digits)
     }
 

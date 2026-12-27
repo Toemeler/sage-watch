@@ -2,7 +2,7 @@
 import SwiftUI
 
 /// Only in the simulator, for `testMovesWithoutHitches`: how long the longest pause between two pictures is while "Bearbeiten"
-/// opens, and in how many steps the colour moves while the crown turns, until it rests. Switched on with "-flow.smooth YES".
+/// or the light mode opens, and in how many steps the colour moves while the crown turns, until it rests. Switched on with "-flow.smooth YES".
 @MainActor
 final class FlowSmooth: ObservableObject {
     static let shared = FlowSmooth()
@@ -25,6 +25,8 @@ final class FlowSmooth: ObservableObject {
         begin("opening")
     }
 
+    func light() { begin("light mode") }
+
     func turned(to position: Double) {
         let step = abs(position - place)
         if measuring == nil, step > 0.01 {
@@ -39,6 +41,11 @@ final class FlowSmooth: ObservableObject {
     /// the crown moved the list before anybody listened
     func unheard(_ now: Double, _ start: Double) {
         if on { lines.append(String(format: "not listening yet: list at %.2f, colour %.2f", now, start)) }
+    }
+
+    /// the crown rests in the light mode: so many steps since it opened, and how bright that is
+    func crown(_ steps: Double, _ level: Double) {
+        if on { lines.append(String(format: "crown rests at %.2f steps, %.0f %%", steps, 100 * level)) }
     }
 
     private func begin(_ name: String) {

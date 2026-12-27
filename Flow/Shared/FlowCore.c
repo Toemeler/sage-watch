@@ -496,18 +496,25 @@ static inline f4 log2of(f4 x) {
 
 static inline f4 unit(f4 x) { return clamp(x, all(0), all(1)); }
 
-/// The same digits in another size: each row around its own middle (y = `middle`). Rows `from` to `to` of the picture.
-static void resize(FlowPainter *p, const float *d, const float *nx, const float *ny, float size, float middle, int from, int to) {
+/// The same digits in another size: each row around its own middle, and in the light mode all of them around one corner.
+static void resize(FlowPainter *p, const float *d, const float *nx, const float *ny, const FlowDigits *q) {
     float *od = p->shape, *ox = od + PW * PH, *oy = ox + PW * PH;
-    const f4 first = {0.5f, 1.5f, 2.5f, 3.5f}, cx = all(PW / 2.0f), s = all(size);
-    for (int y = from; y < to; y++) {
-        const float fy = (y + 0.5f - middle) / size + middle - 0.5f;
+    const f4 first = {0.5f, 1.5f, 2.5f, 3.5f}, cx = all(PW / 2.0f), little = all(q->small);
+    // how far from the glass the distance is needed: for its dark edge farther than for the glass itself
+    const f4 reach = all(q->small < 1 ? 98 : 1.6f);
+    for (int y = 0; y < PH; y++) {
+        const float at = (y + 0.5f - q->to_y) / q->small + q->from_y;
+        const int upper = q->single || at < PH / 2;
+        const float size = upper ? q->upper : q->lower, middle = q->single ? PH / 2.0f : upper ? q->upper_middle : q->lower_middle;
+        const f4 s = all(size);
+        const float fy = (at - middle) / size + middle - 0.5f;
         const int iy = (int)floorf(fy);
         for (int x = 0; x < PW; x += 4) vst1q_f32(od + y * PW + x, all(99));
         if (iy < 0 || iy >= PH - 1) continue;
         const f4 ty = all(fy - iy);
         for (int x = 0; x < PW; x += 4) {
-            const f4 fx = vsubq_f32(vaddq_f32(vdivq_f32(vsubq_f32(vaddq_f32(all(x), first), cx), s), cx), all(0.5f));
+            const f4 there = vaddq_f32(vdivq_f32(vsubq_f32(vaddq_f32(all(x), first), all(q->to_x)), little), all(q->from_x));
+            const f4 fx = vsubq_f32(vaddq_f32(vdivq_f32(vsubq_f32(there, cx), s), cx), all(0.5f));
             const f4 down = vrndmq_f32(fx), tx = vsubq_f32(fx, down);
             const int32x4_t wanted = vcvtq_s32_f32(down), ix = vmaxq_s32(vminq_s32(wanted, vdupq_n_s32(PW - 2)), vdupq_n_s32(0));
             int32_t j[4];
@@ -518,8 +525,8 @@ static void resize(FlowPainter *p, const float *d, const float *nx, const float 
             const f4 a = lerp(u01, l01, ty), b = lerp(u23, l23, ty); \
             v = lerp(vuzp1q_f32(a, b), vuzp2q_f32(a, b), tx); }
             FOUR(d, dist)
-            dist = vmulq_f32(dist, s);
-            const uint32x4_t near = vandq_u32(vcleq_f32(dist, all(1.6f)), vceqq_s32(ix, wanted));
+            dist = vmulq_f32(vmulq_f32(dist, s), little);
+            const uint32x4_t near = vandq_u32(vcleq_f32(dist, reach), vceqq_s32(ix, wanted));
             if (vmaxvq_u32(near) == 0) continue;
             FOUR(nx, u)
             FOUR(ny, v)
@@ -534,14 +541,9 @@ static void resize(FlowPainter *p, const float *d, const float *nx, const float 
 }
 
 void flow_painter_glass(FlowPainter *p, const float *d, const float *nx, const float *ny, FlowDigits s) {
-    if (s.upper != 1 || s.lower != 1) {
+    if (s.upper != 1 || s.lower != 1 || s.small != 1) {
         if (!p->shape) p->shape = room(3 * PW * PH * sizeof(float));
-        if (s.single) {
-            resize(p, d, nx, ny, s.upper, PH / 2.0f, 0, PH);
-        } else {
-            resize(p, d, nx, ny, s.upper, s.upper_middle, 0, PH / 2);
-            resize(p, d, nx, ny, s.lower, s.lower_middle, PH / 2, PH);
-        }
+        resize(p, d, nx, ny, &s);
         d = p->shape;
         nx = d + PW * PH;
         ny = nx + PW * PH;
@@ -571,7 +573,8 @@ void flow_painter_glass(FlowPainter *p, const float *d, const float *nx, const f
             const f4 level = log2of(vbslq_f32(vcltq_f32(radius, all(2)), vfmaq_f32(all(1), radius, all(0.5f)), radius));
             const float side = 1 / (1 - s.spread);
             const f4 lit = vaddq_f32(unit(vmulq_f32(vsubq_f32(vnegq_f32(v), all(s.spread)), all(side))), unit(vmulq_f32(vsubq_f32(v, all(s.spread)), all(side))));
-            const f4 rim = unit(vmulq_f32(unit(vaddq_f32(vdivq_f32(vaddq_f32(e, all(s.rim)), soft), all(0.5f))), lit));
+            f4 rim = unit(vmulq_f32(unit(vaddq_f32(vdivq_f32(vaddq_f32(e, all(s.rim)), soft), all(0.5f))), lit));
+            if (s.haze > 0) rim = lerp(rim, all(1), all(s.haze));
             const f4 px = vfmaq_f32(vaddq_f32(all(x), first), vmulq_f32(all(2), shift), u), py = vfmaq_f32(all(y), vmulq_f32(all(2), shift), v);
 
             const uint32x4_t blurred = vcgeq_f32(level, all(1));
@@ -810,6 +813,289 @@ void flow_painter_digits(FlowPainter *p, float ink, uint32_t *out) {
     glaze(p, &p->soft, 0, ink, out, r);
     for (int n = 0; n < p->sharp.count; n++) out[p->sharp.pixel[n]] = q[n];
     for (int n = 0; n < p->soft.count; n++) out[p->soft.pixel[n]] = r[n];
+}
+
+// MARK: light mode
+//
+// Four pixels at once, 0...1 like the graphics card. The same glass as the digits; the knob looks through its own glass at
+// the glass of the switch.
+
+typedef struct { f4 blue, green, red; } Four;
+/// distance to an edge in points, negative inside, and the direction outwards
+typedef struct { f4 d, x, y; } Side;
+
+static inline f4 pick(uint32x4_t which, f4 a, f4 b) { return vbslq_f32(which, a, b); }
+static inline Four mixed(Four a, Four b, f4 t) { return (Four){lerp(a.blue, b.blue, t), lerp(a.green, b.green, t), lerp(a.red, b.red, t)}; }
+static inline Four plain(FlowTint c) { return (Four){all(c.blue), all(c.green), all(c.red)}; }
+static inline Four whiter(Four c, f4 t) { return mixed(c, (Four){all(1), all(1), all(1)}, t); }
+static inline Four times(Four c, f4 t) { return (Four){c.blue * t, c.green * t, c.red * t}; }
+static inline Four held(Four c) { return (Four){unit(c.blue), unit(c.green), unit(c.red)}; }
+static inline f4 grey(Four c) { return all(0.0722f) * c.blue + all(0.7152f) * c.green + all(0.2126f) * c.red; }
+
+/// e^-x for x from 0 on; below a millionth it is nothing
+static inline f4 fading(f4 x) {
+    const f4 y = vmaxq_f32(x * all(-1.4426950f), all(-20)), whole = vrndmq_f32(y), r = y - whole;
+    f4 v = all(0.00133336f) * r + all(0.00961813f);
+    v = v * r + all(0.0555041f);
+    v = v * r + all(0.2402265f);
+    v = v * r + all(0.6931472f);
+    v = v * r + all(1);
+    return vreinterpretq_f32_s32(vaddq_s32(vreinterpretq_s32_f32(v), vshlq_n_s32(vcvtq_s32_f32(whole), 23)));
+}
+
+static inline Four load(const uint32_t *q) {
+    const uint32x4_t v = vld1q_u32(q), low = vdupq_n_u32(255);
+    const f4 one = all(1.0f / 255);
+    return (Four){vcvtq_f32_u32(vandq_u32(v, low)) * one, vcvtq_f32_u32(vandq_u32(vshrq_n_u32(v, 8), low)) * one,
+                  vcvtq_f32_u32(vandq_u32(vshrq_n_u32(v, 16), low)) * one};
+}
+
+static inline void store(uint32_t *q, Four c) {
+    const f4 most = all(255), half = all(0.5f);
+    const uint32x4_t b = vcvtq_u32_f32(unit(c.blue) * most + half), g = vcvtq_u32_f32(unit(c.green) * most + half), r = vcvtq_u32_f32(unit(c.red) * most + half);
+    vst1q_u32(q, vorrq_u32(vorrq_u32(b, vshlq_n_u32(g, 8)), vorrq_u32(vshlq_n_u32(r, 16), vdupq_n_u32(0xFF000000))));
+}
+
+static inline f4 between(f4 a, f4 b, f4 c, f4 d, float tx, float ty) { return lerp(lerp(a, b, all(tx)), lerp(c, d, all(tx)), all(ty)); }
+
+/// one place in the full picture, 0...255
+static inline f4 sharpAt(const uint32_t *q, float x, float y) {
+    x = clampf(x, 0, PW - 1);
+    y = clampf(y, 0, PH - 1);
+    const int ix = x < PW - 2 ? (int)x : PW - 2, iy = y < PH - 2 ? (int)y : PH - 2;
+    q += iy * PW + ix;
+    const uint16x8_t a = vmovl_u8(vld1_u8((const uint8_t *)q)), b = vmovl_u8(vld1_u8((const uint8_t *)(q + PW)));
+#define NUMBERS(v) vcvtq_f32_u32(vmovl_u16(v))
+    return between(NUMBERS(vget_low_u16(a)), NUMBERS(vget_high_u16(a)), NUMBERS(vget_low_u16(b)), NUMBERS(vget_high_u16(b)), x - ix, y - iy);
+#undef NUMBERS
+}
+
+/// one place in the half or quarter size, 0...255
+static inline f4 softAt(const int16_t *q, int w, int h, float size, float x, float y) {
+    x = clampf((x + 0.5f) * size - 0.5f, 0, w - 1);
+    y = clampf((y + 0.5f) * size - 0.5f, 0, h - 1);
+    const int ix = x < w - 2 ? (int)x : w - 2, iy = y < h - 2 ? (int)y : h - 2;
+    q += 4 * (iy * ROW1 + ix);
+    const int16x8_t a = vld1q_s16(q), b = vld1q_s16(q + 4 * ROW1);
+#define NUMBERS(v) vcvtq_f32_s32(vmovl_s16(v))
+    return between(NUMBERS(vget_low_s16(a)), NUMBERS(vget_high_s16(a)), NUMBERS(vget_low_s16(b)), NUMBERS(vget_high_s16(b)), x - ix, y - iy) * all(1.0f / (1 << FINE));
+#undef NUMBERS
+}
+
+/// the background at four places, so blurred: 0 = sharp, 1 = half size, 2 = quarter size
+static Four seenAt(const FlowPainter *p, f4 x, f4 y, f4 level, float shown) {
+    float fx[4], fy[4], l[4], out[16];
+    vst1q_f32(fx, x);
+    vst1q_f32(fy, y);
+    vst1q_f32(l, level);
+    for (int k = 0; k < 4; k++) {
+        f4 c = l[k] < 1 ? sharpAt(p->seen, fx[k], fy[k]) : softAt(place(p->two, 0), W2, H2, 0.25f, fx[k], fy[k]);
+        const float half = l[k] < 1 ? l[k] : 2 - l[k];
+        if (half > 0) c = lerp(c, softAt(place(p->one, 0), W1, H1, 0.5f, fx[k], fy[k]), all(half));
+        vst1q_f32(out + 4 * k, c);
+    }
+    const float32x4x4_t v = vld4q_f32(out);
+    const f4 part = all(shown / 255);
+    return (Four){v.val[0] * part, v.val[1] * part, v.val[2] * part};
+}
+
+/// the glass lifts dark light to 0.1, stretches bright light to 1.2 and makes colours stronger
+static inline Four tone(Four c) {
+    const f4 base = all(0.1f) - all(0.1f) * grey(c), more = all(1.2f);
+    return held((Four){c.blue * more + base, c.green * more + base, c.red * more + base});
+}
+
+/// how far the lens of the digits moves the view, points; `size`: 1 = a form as large as the digits
+static inline f4 bent(f4 d, const FlowSwitch *s, float size) {
+    const f4 t = unit(d * all(-1 / (s->depth * size)));
+    return all(-s->lens * size) * (all(1) - vsqrtq_f32(t * (all(2) - t)));
+}
+
+static Four glassAt(const FlowPainter *p, f4 x, f4 y, Side e, const FlowSwitch *s, float size) {
+    const f4 shift = bent(e.d, s, size), at = shift + e.d;
+    const f4 wide = unit((all(100) - at) * all(1.0f / 180)), deep = unit((at + all(80)) * all(1.0f / 89));
+    const f4 radius = all(2) + all(1.5f) * (deep - wide);
+    const f4 level = log2of(pick(vcltq_f32(radius, all(2)), radius * all(0.5f) + all(1), radius));
+    // on the way to always-on only the background gets dark, the glass keeps the full light, as with the digits
+    return tone(seenAt(p, x + all(2) * shift * e.x, y + all(2) * shift * e.y, level, 1));
+}
+
+/// light from above and from below
+static inline f4 shine(Side e, const FlowSwitch *s) {
+    const f4 spread = all(s->spread), side = all(1 / (1 - s->spread));
+    return unit((vnegq_f32(e.y) - spread) * side) + unit((e.y - spread) * side);
+}
+
+/// how much the distance changes inside a pixel
+static inline f4 width(Side e) { return vmaxq_f32((vabsq_f32(e.x) + vabsq_f32(e.y)) * all(0.5f), all(1e-4f)); }
+
+static inline Side sideOf(f4 x, f4 y, FlowBar q) {
+    const float r = q.w < q.h ? q.w : q.h;
+    const f4 half = all(0.5f), ex = x + half - all(q.x), ey = y + half - all(q.y), none = all(0);
+    const f4 kx = vmaxq_f32(vabsq_f32(ex) - all(q.w - r), none), ky = vmaxq_f32(vabsq_f32(ey) - all(q.h - r), none);
+    const f4 l = vsqrtq_f32(kx * kx + ky * ky), n = vmaxq_f32(l, all(1e-6f));
+    const uint32x4_t some = vcgtq_f32(l, none);
+    return (Side){(l - all(r)) * half, pick(some, pick(vcltq_f32(ex, none), vnegq_f32(kx), kx) / n, none),
+                  pick(some, pick(vcltq_f32(ey, none), vnegq_f32(ky), ky) / n, all(-1))};
+}
+
+static inline f4 square(f4 x) { return x * x; }
+static inline f4 outside(Side e) { return vmaxq_f32(e.d, all(0)); }
+
+/// the switch without its rim, and around it the background with the light of the lamp: also seen through the knob
+static Four track(const FlowPainter *p, f4 x, f4 y, const FlowSwitch *s) {
+    const Side e = sideOf(x, y, s->body);
+    const uint32x4_t in = vcleq_f32(e.d, all(0));
+    Four c = {all(0), all(0), all(0)}, o = c;
+    if (vmaxvq_u32(in)) {
+        c = glassAt(p, x, y, e, s, s->seen);
+        const f4 g = grey(c);
+        c = times(mixed(c, (Four){g, g, g}, all(s->grey)), all(s->dark));
+        c = (Four){c.blue + all(s->milk), c.green + all(s->milk), c.red + all(s->milk)};
+        const f4 half = all(0.5f), size = all(1 / s->body.h);
+        const f4 near = fading((square((x + half - all(s->body.x)) * size) + square((y + half - all(s->body.y)) * size)) * all(1 / s->core_size));
+        const Four light = whiter(times(plain(s->fill), all(s->core_edge) + all(1 - s->core_edge) * near), all(s->core_white) * near);
+        c = mixed(c, light, all(s->lit * s->core_part));
+    }
+    if (vminvq_u32(in) == 0) {
+        const f4 near = fading(e.d * all(1 / s->reach));
+        o = seenAt(p, x, y, all(0), s->shown);
+        o = (Four){lerp(o.blue, all(1), near * all(s->halo.blue)), lerp(o.green, all(1), near * all(s->halo.green)), lerp(o.red, all(1), near * all(s->halo.red))};
+    }
+    return (Four){pick(in, c.blue, o.blue), pick(in, c.green, o.green), pick(in, c.red, o.red)};
+}
+
+static inline f4 covered(f4 d, f4 w) { return unit(all(0.5f) - d / w); }
+static inline float most(f4 x) { return vmaxvq_f32(x); }
+static inline float least(f4 x) { return vminvq_f32(x); }
+static const f4 firstFour = {0, 1, 2, 3};
+
+/// pixels around a bar, in steps of four
+typedef struct { int left, right, top, bottom; } Area;
+static Area areaOf(float x, float y, float w, float h, float more) {
+    const int left = (int)clampf(floorf(x - w - more), 0, PW), right = (int)clampf(ceilf(x + w + more), 0, PW);
+    return (Area){left & ~3, (right + 3) & ~3, (int)clampf(floorf(y - h - more), 0, PH), (int)clampf(ceilf(y + h + more), 0, PH)};
+}
+#define AREA(a) for (int y = a.top; y < a.bottom; y++) for (int x = a.left; x < a.right; x += 4)
+
+void flow_painter_glow(FlowPainter *p, const FlowSwitch *s, uint32_t *out) {
+    if (p->seen == out) {
+        memcpy(p->full, out, PW * PH * sizeof(uint32_t));
+        p->seen = p->full;
+    }
+    if (s->seen <= 0) return;
+    const float dark = s->shade * s->seen * (1 - s->lit), light = fmaxf(s->halo.red, fmaxf(s->halo.green, s->halo.blue));
+    // farther away it is less than half a step of the screen
+    const float reach = fmaxf(dark > 0.002f ? sqrtf(60 * logf(dark * 510)) : 0, light > 0.002f ? s->reach * logf(light * 510) : 0);
+    if (reach <= 0) return;
+    // the switch itself covers what is under it as soon as it is solid
+    const float inside = s->seen > 0.65f ? -1 : -1e9f;
+    const Area a = areaOf(s->body.x, s->body.y, s->body.w, s->body.h, 2 * reach);
+    AREA(a) {
+        const Side e = sideOf(all(x) + firstFour, all(y), s->body);
+        if (most(e.d) < inside || least(e.d) > reach) continue;
+        const f4 d = outside(e), near = fading(d * all(1 / s->reach));
+        const Four c = times(load(out + y * PW + x), all(1) - all(dark) * fading(d * d * all(1.0f / 60)));
+        store(out + y * PW + x, (Four){lerp(c.blue, all(1), near * all(s->halo.blue)), lerp(c.green, all(1), near * all(s->halo.green)),
+                                       lerp(c.red, all(1), near * all(s->halo.red))});
+    }
+}
+
+void flow_painter_shade(const FlowPainter *p, float haze, float small, uint32_t *out) {
+    if (haze <= 0 || small >= 1) return;
+    const f4 far = all(14 * small);
+    for (int i = 0; i < PW * PH; i += 4) {
+        const f4 d = vld1q_f32(p->shape + i);
+        const uint32x4_t near = vcltq_f32(d, far);
+        if (vmaxvq_u32(near) == 0) continue;
+        const f4 k = pick(near, all(1) - all(haze * 0.45f) * fading(square(vmaxq_f32(d, all(0))) * all(1.0f / 9)), all(1));
+        store(out + i, times(load(out + i), k));
+    }
+}
+
+static void paintBody(const FlowPainter *p, const FlowSwitch *s, uint32_t *out) {
+    const f4 there = all(clampf(s->seen * 1.6f, 0, 1));
+    const Area a = areaOf(s->body.x, s->body.y, s->body.w, s->body.h, 3);
+    AREA(a) {
+        const f4 fx = all(x) + firstFour, fy = all(y);
+        const Side e = sideOf(fx, fy, s->body);
+        const f4 w = width(e), cover = covered(e.d, w) * there;
+        if (most(cover) <= 0) continue;
+        const Side k = sideOf(fx, fy, s->knob);
+        if (s->seen > 0.65f && most(k.d) < -1) continue;            // under the knob
+        Four c = track(p, fx, fy, s);
+        c = whiter(c, all(s->rim * (1 - 0.45f * s->lit)) * unit((e.d + all(1)) / w + all(0.5f)) * shine(e, s));
+        c = times(c, all(1) - all(s->knob_shade) * fading(square(outside(k)) * all(1.0f / 20)));
+        store(out + y * PW + x, mixed(load(out + y * PW + x), c, cover));
+    }
+}
+
+static void paintKnob(const FlowPainter *p, const FlowSwitch *s, uint32_t *out) {
+    const f4 there = all(clampf(s->seen * 1.6f, 0, 1));
+    const Area a = areaOf(s->knob.x, s->knob.y, s->knob.w, s->knob.h, 3);
+    AREA(a) {
+        const f4 fx = all(x) + firstFour, fy = all(y);
+        const Side e = sideOf(fx, fy, s->knob);
+        const f4 w = width(e), cover = covered(e.d, w) * there;
+        if (most(cover) <= 0) continue;
+        const f4 t = unit(e.d * all(-1 / s->depth)), shift = all(-2 * s->lens * s->seen) * (all(1) - vsqrtq_f32(t * (all(2) - t)));
+        Four c = whiter(tone(track(p, fx + shift * e.x, fy + shift * e.y, s)), all(s->milky));
+        c = whiter(c, unit(unit((e.d + all(s->knob_rim)) / w + all(0.5f)) * (all(s->knob_side) + all(1 - s->knob_side) * shine(e, s))));
+        store(out + y * PW + x, mixed(load(out + y * PW + x), c, cover));
+    }
+}
+
+static void paintDot(const FlowPainter *p, const FlowSwitch *s, const FlowDot *q, uint32_t *out) {
+    if (q->seen <= 0 || q->radius <= 0) return;
+    const f4 seen = all(q->seen), half = all(0.5f), radius = all(q->radius);
+    const Area a = areaOf(q->x, q->y, q->radius, q->radius, 13);
+    AREA(a) {
+        const f4 fx = all(x) + firstFour, fy = all(y), ex = fx + half - all(q->x), ey = fy + half - all(q->y);
+        const f4 l = vsqrtq_f32(ex * ex + ey * ey), n = vmaxq_f32(l, all(1e-6f)), d = (l - radius) * half;
+        const uint32x4_t in = vcleq_f32(l, radius + all(12));
+        if (vmaxvq_u32(in) == 0) continue;
+        const uint32x4_t some = vcgtq_f32(l, all(0));
+        const Side e = {d, pick(some, ex / n, all(0)), pick(some, ey / n, all(-1))};
+        const f4 w = width(e), cover = covered(d, w) * seen;
+        const Four before = load(out + y * PW + x);
+        Four b = times(before, pick(vcgtq_f32(d, all(0)), all(1) - all(s->shade) * seen * fading(d * d * all(1.0f / 16)), all(1)));
+        if (most(cover) > 0) {
+            const Four tint = times(plain(q->tint), all(1.05f) - all(0.14f) * l * l / (radius * radius));
+            Four c = mixed(glassAt(p, fx, fy, e, s, 0.5f), tint, all(0.9f));
+            c = whiter(c, all(s->rim) * unit((d + all(1)) / w + half) * shine(e, s));
+            b = mixed(b, c, cover);
+        }
+        b = whiter(b, covered(vabsq_f32(d - all(2.75f)) - all(0.75f), w) * all(q->ring) * seen);
+        store(out + y * PW + x, (Four){pick(in, b.blue, before.blue), pick(in, b.green, before.green), pick(in, b.red, before.red)});
+    }
+}
+
+/// Apple's green level bar beside the crown
+static void paintBar(const FlowPainter *p, const FlowSwitch *s, uint32_t *out) {
+    if (s->bar <= 0) return;
+    const float tall = s->crown.w + (s->crown.h - s->crown.w) * clampf(s->level, 0, 1);
+    const FlowBar full = {s->crown.x, s->crown.y + s->crown.h - tall, s->crown.w, tall};
+    const Area a = areaOf(s->crown.x, s->crown.y, s->crown.w, s->crown.h, 3);
+    AREA(a) {
+        const f4 fx = all(x) + firstFour, fy = all(y);
+        const Side e = sideOf(fx, fy, s->crown), f = sideOf(fx, fy, full);
+        const f4 cover = covered(e.d, width(e)) * all(s->bar);
+        if (most(cover) <= 0) continue;
+        const Four v = seenAt(p, fx, fy, all(2), s->shown), under = {all(0.16f) + all(0.68f) * v.blue, all(0.16f) + all(0.68f) * v.green, all(0.16f) + all(0.68f) * v.red};
+#define COLOUR(part, c) held((Four){all(part) * under.blue + all(c.blue), all(part) * under.green + all(c.green), all(part) * under.red + all(c.red)})
+        const Four c = mixed(COLOUR(0.74f, s->crown_off), COLOUR(0.25f, s->crown_on), covered(f.d, width(f)));
+#undef COLOUR
+        store(out + y * PW + x, mixed(load(out + y * PW + x), c, cover));
+    }
+}
+
+void flow_painter_switch(const FlowPainter *p, const FlowSwitch *s, const FlowDot *dots, int count, uint32_t *out) {
+    if (s->seen > 0) {
+        paintBody(p, s, out);
+        paintKnob(p, s, out);
+    }
+    for (int k = 0; k < count; k++) paintDot(p, s, dots + k, out);
+    paintBar(p, s, out);
 }
 
 // MARK: digit shapes

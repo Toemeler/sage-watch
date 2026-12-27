@@ -19,14 +19,15 @@ final class FlowLogger: NSObject {
         WKInterfaceDevice.current().isBatteryMonitoringEnabled = true
         _ = recorder
         FlowSession.shared.checked = { [recorder] in recorder.check() }
-        guard WCSession.isSupported() else { return }
-        WCSession.default.delegate = self
-        WCSession.default.activate()
+        assert(["session:didReceiveMessage:", "session:didFinishFileTransfer:error:"].allSatisfy { FlowWatchLink.shared.responds(to: NSSelectorFromString($0)) },
+               "the system does not find the log's part of the connection")
     }
 
     func seen(dimmed: Bool, hidden: Bool) {
         begin()
         recorder.seen(dimmed: dimmed, hidden: hidden)
+        // not earlier: what the iPhone has sent for the light mode needs the face
+        FlowWatchLink.shared.wake()
         if !dimmed && !hidden { sendDaily() }
     }
 
@@ -72,24 +73,24 @@ final class FlowLogger: NSObject {
             session.transferFile(copy, metadata: [Saved.until: last.time])
         }
     }
-}
 
-/// called on a queue of the system
-extension FlowLogger: WCSessionDelegate {
-    func session(_ session: WCSession, activationDidCompleteWith state: WCSessionActivationState, error: Error?) {}
-
-    func session(_ session: WCSession, didReceiveMessage message: [String: Any]) { asked(message) }
-    func session(_ session: WCSession, didReceiveApplicationContext context: [String: Any]) { asked(context) }
-
-    private func asked(_ message: [String: Any]) {
-        guard let time = message["from"] as? Int else { return }
+    /// from the iPhone; everything else that comes this way is for the light mode
+    func asked(_ message: [String: Any]) {
+        guard let time = message[FlowLogLink.from] as? Int else { return }
         DispatchQueue.main.async { self.send(from: time) }
     }
 
-    func session(_ session: WCSession, didFinish transfer: WCSessionFileTransfer, error: Error?) {
+    func sent(_ transfer: WCSessionFileTransfer, _ error: Error?) {
+        guard let until = transfer.file.metadata?[Saved.until] as? Int else { return }
         try? FileManager.default.removeItem(at: transfer.file.fileURL)
-        guard error == nil, let until = transfer.file.metadata?[Saved.until] as? Int else { return }
+        guard error == nil else { return }
         UserDefaults.standard.set(until, forKey: Saved.until)
         UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: Saved.sent)
     }
+}
+
+/// The log's part of the only connection an app can have; the rest is in FlowPhoneWay.swift. Called on a queue of the system.
+extension FlowWatchLink {
+    func session(_ session: WCSession, didReceiveMessage message: [String: Any]) { FlowLogger.shared.asked(message) }
+    func session(_ session: WCSession, didFinish transfer: WCSessionFileTransfer, error: Error?) { FlowLogger.shared.sent(transfer, error) }
 }

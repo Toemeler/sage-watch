@@ -34,6 +34,9 @@ final class FlowDriver: ObservableObject {
         }
     }
 
+    /// The light mode. Without it nobody asks for the lamp, and no connection opens.
+    let light = LightMode(control: LampControl(way: FlowDriver.way), away: FlowDriver.away)
+
     private let engine = FlowEngine()
     private let motion = CMMotionManager()
     /// how the crown moves the colours; follows it from picture to picture
@@ -50,6 +53,8 @@ final class FlowDriver: ObservableObject {
         look = saved
         engine.set(look: saved)
         glide = FlowGlide(saved.colorPosition)
+        light.show = { [engine] in engine.set(lamp: $0) }
+        FlowWatchLink.shared.picked = { [light] in light.control.offer($0) }
         engine.show = { [weak self, screen] picture in
             MainActor.assumeIsolated {
                 screen.image = picture
@@ -83,6 +88,29 @@ final class FlowDriver: ObservableObject {
         #if targetEnvironment(simulator)
         if editing { FlowSmooth.shared.opened(at: look.colorPosition) }
         #endif
+    }
+
+    /// over the internet; if that does not get through, the iPhone
+    private static var way: LampWay {
+        #if targetEnvironment(simulator)
+        if let how = PretendWay.asked { return PretendWay(how) }
+        #endif
+        return LampRoute(first: FlowSwitchWay.mine, second: FlowPhoneWay())
+    }
+
+    private static var away: Double {
+        #if targetEnvironment(simulator)
+        if PretendWay.away > 0 { return PretendWay.away }
+        #endif
+        return LightDesign.away
+    }
+
+    func openLight() {
+        #if targetEnvironment(simulator)
+        FlowSmooth.shared.light()
+        #endif
+        FlowWatchLink.shared.wake()
+        light.open()
     }
 
     // MARK: crown

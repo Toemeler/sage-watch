@@ -320,6 +320,9 @@ final class FlowRecorder {
     }
 }
 
+/// The iPhone's request to the watch: every line from this second on. Nothing else of the connection uses this name.
+enum FlowLogLink { static let from = "log.from" }
+
 /// What the log says about the battery.
 struct FlowSummary: Equatable {
     struct Use: Equatable {
