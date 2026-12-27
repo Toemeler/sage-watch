@@ -196,13 +196,20 @@ struct CrownScroller: View {
         .scrollTargetBehavior(.paging)
         .onScrollGeometryChange(for: Double.self) { Double($0.contentOffset.y / Self.step) } action: { _, now in
             guard ready else {
-                if abs(now - start) < 0.02 { ready = true }
+                // The list can already stand there when it appears. Then the first thing it says is that the crown turns.
+                if abs(now - start) < 0.25 { ready = true }
+                #if targetEnvironment(simulator)
+                FlowSmooth.shared.unheard(now, start)
+                #endif
                 return
             }
             turned(now)
             option = min(count - 1, max(0, Int(now.rounded())))
         }
-        .onScrollPhaseChange { _, phase in if ready, phase == .idle { rested() } }
+        .onScrollPhaseChange { _, phase in
+            if phase == .interacting || phase == .decelerating { ready = true }
+            if ready, phase == .idle { rested() }
+        }
         .sensoryFeedback(.selection, trigger: option) { _, _ in ready }
         .frame(width: 162, height: Self.step)
         .onAppear {
