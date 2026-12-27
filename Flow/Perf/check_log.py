@@ -11,5 +11,8 @@ print(f"{len(rows)} lines, {sum(map(len, lines)) // len(lines)} bytes each:", di
 print(f"awake {awake:.0f} s, always-on {still:.0f} s, hidden {hidden:.0f} s, processor {processor:.1f} s, {pictures} pictures")
 assert rows[0][2] == "start" and all(r[3] for r in rows), "no start or no battery level"
 # the last whole minute: the app was open and drew
-assert all(r[2] == "tick" and 50 < float(r[5]) < 70 and int(r[9]) > 300 and float(r[8]) > 0 for r in rows[-1:]), "the last minute is wrong"
+r = rows[-1]
+last = f"{r[2]}, awake {r[5]} s, {r[9]} pictures, processor {r[8]} s"
+print("last line:", last)
+assert r[2] == "tick" and 50 < float(r[5]) < 70 and int(r[9]) > 300 and float(r[8]) > 0, "the last minute is wrong: " + last
 assert awake > 60 and pictures > 0

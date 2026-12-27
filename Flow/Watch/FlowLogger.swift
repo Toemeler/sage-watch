@@ -37,8 +37,9 @@ final class FlowLogger: NSObject {
         let device = WKInterfaceDevice.current(), state = device.batteryState
         var level: Double? = device.batteryLevel >= 0 ? (Double(device.batteryLevel) * 1000).rounded() / 10 : nil
         #if targetEnvironment(simulator)
-        // the simulator has no battery: one percent less every minute, so that a test sees more than the first line
-        level = level ?? 90 - Double(Int(FlowMeter.clock / 60) % 60)
+        // The simulator has no battery: one percent less every minute, so that a test sees more than the first line. It falls
+        // five seconds before the minute changes, so every new minute finds another level.
+        level = level ?? 90 - Double(Int((Date().timeIntervalSince1970 + 5) / 60) % 60)
         #endif
         return FlowRecorder.Reading(battery: level, charging: state == .charging || state == .full, processor: FlowMeter.processor,
                                     pictures: pictures(), memory: FlowMeter.memory, workout: FlowSession.shared.running)
