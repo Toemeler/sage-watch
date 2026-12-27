@@ -15,6 +15,8 @@ final class FlowLampTests: XCTestCase {
         var got: [LampCommand] = [], reads = 0, atOnce = 0
         /// the lamp is only told, and says later itself what it does, or nothing
         var promises = false, later: LampState?, checks = 0
+        /// somebody else has told it something a moment ago
+        var busy = false
         private var inside = 0
         nonisolated let rest: Double, perMinute: Int
 
@@ -24,7 +26,7 @@ final class FlowLampTests: XCTestCase {
             self.perMinute = perMinute
         }
 
-        func check() async -> LampReport? {
+        func check(_ wish: LampState) async -> LampReport? {
             guard (try? await Task.sleep(nanoseconds: 100_000_000)) != nil else { return nil }
             checks += 1
             return later.map { LampReport(state: $0) }
@@ -34,7 +36,7 @@ final class FlowLampTests: XCTestCase {
             reads += 1
             let now = state
             try await moment()
-            return LampReport(state: now, skills: skills, presets: presets)
+            return LampReport(state: now, skills: skills, presets: presets, proven: !busy)
         }
 
         func send(_ c: LampCommand, until: Date) async throws -> LampReport {
@@ -290,6 +292,66 @@ final class FlowLampTests: XCTestCase {
         XCTAssertEqual(lamp.checks, checks, "nothing runs while it is closed")
     }
 
+    /// The lamp was told something a moment before it was opened here: shown at once, and what it really does as soon as it is known.
+    @MainActor
+    func testOpenedWhileTheLampIsBusy() async throws {
+        let lamp = Pretend(all)
+        lamp.busy = true
+        lamp.later = LampState(on: false)
+        let c = try await opened(lamp, empty())
+        XCTAssertEqual(c.state, LampState(on: true, level: 40, tint: .white(2700)))
+        try await wait("followed") { c.state.on == false }
+        XCTAssertEqual(c.state, LampState(on: false, level: 40, tint: .white(2700)))
+        XCTAssertEqual(lamp.reads, 1)
+        XCTAssertEqual(lamp.got, [], "nothing is switched by looking")
+    }
+
+    /// No answer at all: the red sign, but the lamp may have done it all the same. A clear no is a no.
+    @MainActor
+    func testNoAnswerButDone() async throws {
+        for (why, asked) in [(LampFault.noAnswer, 1), (.noInternet, 1), (.notPassed, 0), (.tooMany, 0)] {
+            let lamp = Pretend(all), c = try await opened(lamp, empty())
+            lamp.faults = [why]
+            lamp.later = LampState(on: false)
+            c.set(on: false)
+            try await wait("failed") { c.phase == .ready }
+            XCTAssertEqual(c.fault, why)
+            XCTAssertEqual(c.state.on, true, "back to what is known")
+            try await Task.sleep(nanoseconds: 250_000_000)
+            XCTAssertEqual(lamp.checks, asked)
+            XCTAssertEqual(c.state.on, asked == 0)
+            XCTAssertEqual(c.fault, asked == 0 ? why : nil)
+            c.close()
+        }
+    }
+
+    /// only what was touched: the colour alone while the lamp is on, together with the brightness while it is off
+    @MainActor
+    func testOnlyWhatWasTouched() async throws {
+        let lamp = Pretend(all), c = try await opened(lamp, empty())
+        func sent() async throws -> LampCommand? {
+            try await wait("sent") { c.phase == .ready }
+            return lamp.got.last
+        }
+        c.set(tint: .colour(hue: 0, saturation: 100))
+        var got = try await sent()
+        XCTAssertEqual(got, LampCommand(on: true, tint: .colour(hue: 0, saturation: 100), colourOnly: true))
+        c.set(on: false)
+        got = try await sent()
+        XCTAssertEqual(got, LampCommand(on: false))
+        c.set(on: true)
+        got = try await sent()
+        XCTAssertEqual(got, LampCommand(on: true, level: 40), "as bright as it is on the screen")
+        c.set(on: false)
+        _ = try await sent()
+        c.set(tint: .white(5000))
+        got = try await sent()
+        XCTAssertEqual(got, LampCommand(on: true, level: 40, tint: .white(5000)))
+        // both before anything is sent: nothing gets lost
+        XCTAssertEqual(LampCommand(on: true).followed(by: LampCommand(on: true, tint: .white(5000), colourOnly: true)), LampCommand(on: true, tint: .white(5000)))
+        XCTAssertFalse(LampCommand(on: true, level: 30, tint: .white(5000), colourOnly: true).colourOnly)
+    }
+
     /// Google allows only so many in a minute: the newest waits, nothing piles up
     @MainActor
     func testNotTooOften() async throws {
@@ -347,12 +409,12 @@ final class FlowLampTests: XCTestCase {
         XCTAssertEqual(c.presets, LampPreset.start, "not told yet: what the user has picked")
         c.open()
         try await wait("read") { c.phase == .ready }
-        XCTAssertEqual(c.presets.map(\.name), ["Warmweiß", "Kaltweiß"])
+        XCTAssertEqual(c.presets.map(\.name), ["Kerzenlicht", "Warmweiß", "Tageslicht", "Kaltweiß"])
         c.set(tint: .colour(hue: 0, saturation: 100))
         XCTAssertEqual(c.phase, .ready, "a colour it does not have is not sent")
         c.set(tint: .white(2200))
         try await wait("sent") { c.phase == .ready }
-        XCTAssertEqual(lamp.got, [LampCommand(on: true, tint: .white(2700))])
+        XCTAssertEqual(lamp.got, [LampCommand(on: true, tint: .white(2700), colourOnly: true)])
     }
 
     @MainActor
@@ -383,7 +445,7 @@ final class FlowLampTests: XCTestCase {
     func testPalette() {
         XCTAssertEqual(LampPreset.all.map(\.name), ["Kerzenlicht", "Warmweiß", "Neutralweiß", "Tageslicht", "Kaltweiß", "Abendrot", "Rot", "Orange", "Gelb",
                                                     "Grün", "Türkis", "Tiefblau", "Blau", "Violett", "Pink"])
-        XCTAssertEqual(LampPreset.start.compactMap { p in LampPreset.all.firstIndex(of: p) }, [1, 4, 5, 13, 12])
+        XCTAssertEqual(LampPreset.start.compactMap { p in LampPreset.all.firstIndex(of: p) }, [0, 1, 3, 4, 12])
         XCTAssertEqual(Set(LampPreset.all.map(\.tint)).count, 15)
         XCTAssertEqual(Set(LampPreset.all.map(\.id)).count, 15)
         XCTAssertTrue(LampPreset.number.contains(LampPreset.start.count))

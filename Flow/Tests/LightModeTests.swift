@@ -150,7 +150,7 @@ final class LightModeTests: XCTestCase {
         XCTAssertEqual(m.motion.knob.to, 1)
         XCTAssertEqual(m.motion.shine.to, 0, "its light only shows when the lamp has said so")
         try await wait("sent") { m.motion.shine.to > 0 }
-        XCTAssertEqual(lamp.got, [LampCommand(on: true)])
+        XCTAssertEqual(lamp.got, [LampCommand(on: true, level: 40)])
         // swiped to where it is already: nothing; to the other side: off
         m.down(81, 109)
         m.up(110, 109)
@@ -178,7 +178,7 @@ final class LightModeTests: XCTestCase {
             try await wait("known") { m.known }
             XCTAssertEqual(m.on, !real)
             try await wait("sent") { lamp.got.count == 1 }
-            XCTAssertEqual(lamp.got, [LampCommand(on: !real)])
+            XCTAssertEqual(lamp.got, [LampCommand(on: !real, level: 40)])
             m.close()
         }
         // closed again before the answer: it still counts
@@ -195,13 +195,27 @@ final class LightModeTests: XCTestCase {
         let lamp = Pretend(), m = mode(lamp), row = LightPlaces.dots(5)
         try await opened(m)
         try await wait("known") { m.known }
-        XCTAssertEqual(m.motion.dots.map { $0.ring.to }, [1, 0, 0, 0, 0], "the ring is around what the lamp shows")
+        XCTAssertEqual(m.motion.dots.map { $0.ring.to }, [0, 1, 0, 0, 0], "the ring is around what the lamp shows")
         tap(m, row.x[3], L.dotsY)
         XCTAssertTrue(m.on, "a colour also switches on")
         XCTAssertEqual(m.motion.dots.map { $0.ring.to }, [0, 0, 0, 1, 0])
         try await wait("sent") { lamp.got.count == 1 }
-        XCTAssertEqual(lamp.got, [LampCommand(on: true, tint: LampPreset.start[3].tint)])
+        XCTAssertEqual(lamp.got, [LampCommand(on: true, level: 40, tint: LampPreset.start[3].tint)])
         XCTAssertEqual(m.motion.colour.map(\.to), LampPreset.start[3].tint.shown)
+        tap(m, row.x[4], L.dotsY)
+        try await wait("sent") { lamp.got.count == 2 }
+        XCTAssertEqual(lamp.got.last, LampCommand(on: true, tint: LampPreset.start[4].tint, colourOnly: true))
+        // a colour from somewhere else that is none of these: no ring, but the switch has it
+        try await wait("done") { m.control.phase == .ready }
+        lamp.state.tint = LampPreset.all[9].tint
+        m.close()
+        m.open()
+        try await wait("read") { m.control.phase == .ready }
+        XCTAssertEqual(m.motion.dots.map { $0.ring.to }, [0, 0, 0, 0, 0])
+        XCTAssertEqual(m.motion.colour.map(\.to), LampPreset.all[9].tint.shown)
+        m.turn(1)
+        try await wait("sent") { lamp.got.count == 3 }
+        XCTAssertNil(lamp.got.last?.tint, "the crown never sends a colour")
     }
 
     // MARK: crown
@@ -348,6 +362,24 @@ final class LightModeTests: XCTestCase {
         try await wait("gone") { !m.warning }
         try await Task.sleep(nanoseconds: 200_000_000)
         XCTAssertEqual(lamp.reads, reads, "what it does is known: nobody asks again")
+    }
+
+    /// Nobody can reach the lamp: it asks once more by itself, but it does not stay open because of that.
+    @MainActor
+    func testClosesWhenTheLampCannotBeReached() async throws {
+        let lamp = Pretend(), m = mode(lamp, away: 1.2)
+        lamp.fails = true
+        m.open()
+        try await wait("sign") { m.warning }
+        let start = Date()
+        try await wait("closed") { !m.active }
+        XCTAssertLessThan(Date().timeIntervalSince(start), 1.8, "counted from the first time it did not work")
+        XCTAssertGreaterThan(lamp.reads, 1)
+        // the next time it is the same again
+        m.open()
+        try await wait("sign") { m.warning }
+        XCTAssertTrue(m.active)
+        try await wait("closed") { !m.active }
     }
 
     /// opened again a moment later: at once as it was, without the wide knob

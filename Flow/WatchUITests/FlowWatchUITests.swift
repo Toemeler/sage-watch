@@ -224,10 +224,10 @@ final class FlowWatchUITests: XCTestCase {
         shot("21-light-on")
         // the fourth of five colours
         at(108.9, 168).tap()
-        XCTAssertTrue(app.buttons["Violett"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["Kaltweiß"].waitForExistence(timeout: 3))
         sleep(2)
-        XCTAssertTrue(app.buttons["Violett"].isSelected)
-        XCTAssertFalse(app.buttons["Warmweiß"].isSelected)
+        XCTAssertTrue(app.buttons["Kaltweiß"].isSelected)
+        XCTAssertFalse(app.buttons["Kerzenlicht"].isSelected)
         shot("22-light-colour")
         XCUIDevice.shared.rotateDigitalCrown(delta: 0.3)
         shot("23-light-crown")

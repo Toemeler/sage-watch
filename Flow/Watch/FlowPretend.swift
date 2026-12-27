@@ -9,7 +9,7 @@ actor PretendWay: LampWay {
     /// the test's hands are slower than real ones: closes later, "-flow.away 60"
     static let away = UserDefaults.standard.double(forKey: "flow.away")
 
-    private var state = LampState(on: false, level: 70, tint: .white(2700))
+    private var state = LampState(on: false, level: 70, tint: LampPreset.start[0].tint)
     private let how: String
     private var woken = false
 
@@ -27,7 +27,7 @@ actor PretendWay: LampWay {
         return LampReport(state: state, proven: false)
     }
 
-    func check() async -> LampReport? {
+    func check(_ wish: LampState) async -> LampReport? {
         try? await Task.sleep(nanoseconds: UInt64(LightDesign.lampSays * 1e9))
         return LampReport(state: state)
     }

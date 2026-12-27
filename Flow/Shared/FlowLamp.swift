@@ -83,8 +83,10 @@ struct LampCommand: Equatable {
     /// nil: stays as it is
     let level: Int?
     let tint: LampTint?
+    /// the lamp is on already: only the colour has to be told
+    let colourOnly: Bool
 
-    init(on: Bool, level: Int? = nil, tint: LampTint? = nil) {
+    init(on: Bool, level: Int? = nil, tint: LampTint? = nil, colourOnly: Bool = false) {
         self.on = on
         self.level = on ? level.map { min(Self.levels.upperBound, max(Self.levels.lowerBound, $0)) } : nil
         switch tint {
@@ -92,12 +94,13 @@ struct LampCommand: Equatable {
         case let .colour(h, s)? where on: self.tint = .colour(hue: (h % 360 + 360) % 360, saturation: min(100, max(0, s)))
         default: self.tint = nil
         }
+        self.colourOnly = colourOnly && on && level == nil && tint != nil
     }
 
     /// both in one: the newer one counts, what it leaves open comes from this one
     func followed(by next: LampCommand) -> LampCommand {
         guard on, next.on else { return next }
-        return LampCommand(on: true, level: next.level ?? level, tint: next.tint ?? tint)
+        return LampCommand(on: true, level: next.level ?? level, tint: next.tint ?? tint, colourOnly: colourOnly && next.colourOnly)
     }
 
     func applied(to s: LampState) -> LampState { LampState(on: on, level: level ?? s.level, tint: tint ?? s.tint) }
@@ -116,17 +119,22 @@ enum LampFault: String, Error {
     /// the switch on the internet is not set up
     case noSwitch
     case noInternet, wrongKey, tooMany
-    /// refused because it came too late or a newer one was faster
+    /// refused because it came too late
     case late
+    /// the switch says that it could not pass it on
+    case notPassed
 
     init(_ error: Error) { self = error as? LampFault ?? .noAnswer }
+
+    /// nobody has said no: the lamp may have done it all the same
+    var unsure: Bool { self == .noAnswer || self == .noInternet }
 
     var text: String {
         switch self {
         case .noPhone: return "iPhone nicht erreichbar"
         case .noNetwork: return "iPhone nicht im WLAN"
         case .notAllowed: return "Am iPhone lokales Netzwerk erlauben"
-        case .noAnswer: return "Lampe antwortet nicht"
+        case .noAnswer, .notPassed: return "Lampe antwortet nicht"
         case .notMine: return "Lampe am iPhone bestätigen"
         case .noSwitch: return "Licht am iPhone einrichten"
         case .noInternet: return "Kein Internet"
@@ -154,7 +162,7 @@ struct LampPreset: Codable, Hashable, Identifiable {
             // always the same ids, so that the watch does not take them for new ones
             LampPreset(id: UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, UInt8(i + 1))), name: p.name, tint: p.tint)
         }
-    static let start = ["Warmweiß", "Kaltweiß", "Abendrot", "Violett", "Blau"].compactMap { name in all.first { $0.name == name } }
+    static let start = ["Kerzenlicht", "Warmweiß", "Tageslicht", "Kaltweiß", "Blau"].compactMap { name in all.first { $0.name == name } }
     /// so many fit in the row on the watch
     static let number = 3...5
 

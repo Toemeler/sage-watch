@@ -126,7 +126,7 @@ final class LightPictureTests: XCTestCase {
             numbers[name] = n
         }
 
-        let on = try await ready(on: true, level: 70, tint: .white(2700))
+        let on = try await ready(on: true, level: 70, tint: LampPreset.start[0].tint)
         var t = LightMode.now
         on.open()
         for (name, later) in [("open04", 0.04), ("open10", 0.1), ("open24", 0.24), ("open32", 0.32), ("settled", 3)] { try shot(name, on, at: t + later) }
@@ -147,7 +147,7 @@ final class LightPictureTests: XCTestCase {
         try shot("close", blue, at: t + 0.09)
         try shot("close2", blue, at: t + 0.3)
 
-        let new = try await ready(on: false, level: 70, tint: .white(2700), known: false)
+        let new = try await ready(on: false, level: 70, tint: LampPreset.start[0].tint, known: false)
         t = LightMode.now
         new.open()
         // before the lamp has answered; three seconds later the knob would breathe

@@ -76,8 +76,8 @@ enum LightDesign {
     static let perMinute = 25
     /// so long after a press it shines
     static let lampLate = 1.0
-    /// and so long after a press it says itself what it does
-    static let lampSays = 5.0
+    /// so long after a press it is asked what it does, until it has done it
+    static let lampAsks = [3, 5, 6.2, 7.5]
     /// no answer: the knob fogs, and in the end the red sign
     static let patience = 3.0
     static let patienceFirst = 1.0
@@ -91,6 +91,7 @@ enum LightDesign {
     // only for the pretended lamp
     static let lampLook = 0.7
     static let lampWakes = 2.0
+    static let lampSays = 5.0
     static let lampSlow = 6.0
 }
 

@@ -7,7 +7,8 @@ final class FlowSwitchTests: XCTestCase {
         var asked: [String] = [], status = 200, state = "{}", told = "{}"
         /// one answer after the other instead
         var answers: [(Int, String)] = []
-        var waited: [Double] = []
+        /// the time here, and how long was waited each time
+        var clock = 1_800_000_000.25, waited: [Double] = []
 
         func way(_ key: SwitchKey? = SwitchKey(host: "switch.example", key: "secret")) -> FlowSwitchWay {
             FlowSwitchWay(line: { _, path, body, _ in
@@ -17,8 +18,11 @@ final class FlowSwitchTests: XCTestCase {
                     return (a.0, Data(a.1.utf8))
                 }
                 return (self.status, Data((path == "state" ? self.state : self.told).utf8))
-            }, key: { key }, palette: [.white(2700), .colour(hue: 14, saturation: 78)], now: { Date(timeIntervalSince1970: 1_800_000_000.25) },
-            pause: { self.waited.append($0) })
+            }, key: { key }, palette: [.white(2700), .colour(hue: 14, saturation: 78)], now: { Date(timeIntervalSince1970: self.clock) },
+            pause: {
+                self.waited.append(($0 * 100).rounded() / 100)
+                self.clock += $0
+            })
         }
     }
 
@@ -46,9 +50,14 @@ final class FlowSwitchTests: XCTestCase {
         XCTAssertEqual(r.state.level, 45, "the step it really gets")
         r = try await way.send(LampCommand(on: true, level: 12, tint: .colour(hue: 14, saturation: 78)), until: .distantFuture)
         XCTAssertEqual(r.state, LampState(on: true, level: 10, tint: .colour(hue: 14, saturation: 78)))
+        XCTAssertFalse(r.proven, "only passed on")
         XCTAssertEqual(s.asked, [#"do {"at":1800000000250,"id":"light","on":false}"#, #"do {"at":1800000000250,"id":"light","on":true}"#,
                                  #"do {"at":1800000000250,"id":"light","level":45}"#,
                                  #"do {"at":1800000000250,"id":"color","level":2}"#, #"do {"at":1800000000250,"id":"light","level":10}"#])
+        s.asked = []
+        r = try await way.send(LampCommand(on: true, tint: .white(2700), colourOnly: true), until: .distantFuture)
+        XCTAssertEqual(s.asked, [#"do {"at":1800000000250,"id":"color","level":1}"#], "only what was touched")
+        XCTAssertEqual(r.state, LampState(on: true, tint: .white(2700)), "it says nothing about the brightness")
         s.asked = []
         let unknown = await fault { try await way.send(LampCommand(on: true, tint: .white(3000)), until: .distantFuture) }
         XCTAssertNotNil(unknown)
@@ -85,27 +94,70 @@ final class FlowSwitchTests: XCTestCase {
         s.state = now(60000, light: on, seen: #""on":false,"brightness":0,"at":0"#)
         r = try await way.read(until: .distantFuture)
         XCTAssertEqual(r.state, LampState(on: true, level: 60))
+        XCTAssertTrue(r.proven, "nothing to wait for")
+        // it had time enough and did not do it, without power for example
+        let off = #""on":false,"brightness":0,"at":1700000000000"#
+        s.state = now(8000, light: on, seen: off)
+        r = try await way.read(until: .distantFuture)
+        XCTAssertEqual(r.state, LampState(on: false, level: 60))
+        XCTAssertTrue(r.proven)
+        // off once more, and it is off: the lamp has nothing new to say
+        s.state = now(1000, light: #""on":false,"brightness":0,"at":1800000000000"#, seen: off)
+        r = try await way.read(until: .distantFuture)
+        XCTAssertEqual(r.state.on, false)
+        XCTAssertTrue(r.proven)
     }
 
-    /// about five seconds later the lamp says what it did: asked once, and silence is no error
+    /// some seconds later the lamp says what it did: asked until it fits, a few times at most
     func testAsksWhatTheLampDid() async throws {
+        let wish = LampState(on: true, level: 60, tint: .white(2700))
+        /// told 60 % at 5000; `now` and what the lamp says about itself
+        func seen(_ now: Int, _ on: Bool, _ level: Int, _ at: Int) -> (Int, String) {
+            (200, #"{"now":\#(now),"light":{"on":true,"brightness":60,"at":5000},"seen":{"on":\#(on),"brightness":\#(level),"at":\#(at)}}"#)
+        }
+        func asked(_ answers: [(Int, String)], _ wish: LampState) async -> (LampReport?, [Double], Int) {
+            let s = Switch()
+            s.answers = answers
+            let r = await s.way().check(wish)
+            return (r, s.waited, s.asked.count)
+        }
+        var (r, waited, n) = await asked([seen(8300, true, 60, 8000)], wish)
+        XCTAssertEqual(r?.state, LampState(on: true, level: 60))
+        XCTAssertEqual(waited, [3])
+        XCTAssertEqual(n, 1)
+        // it says "on" first and how bright a moment later
+        (r, waited, n) = await asked([seen(8300, false, 0, 1000), seen(10_300, true, 30, 10_000), seen(11_500, true, 60, 11_000)], wish)
+        XCTAssertEqual(r?.state, LampState(on: true, level: 60))
+        XCTAssertEqual(waited, [3, 2, 1.2])
+        XCTAssertEqual(n, 3)
+        // it does not do it: after the last question that is what counts
+        (r, waited, n) = await asked([8300, 10_300, 11_500, 12_800].map { seen($0, false, 0, 1000) }, wish)
+        XCTAssertEqual(r?.state, LampState(on: false, level: 60))
+        XCTAssertEqual(waited, [3, 2, 1.2, 1.3])
+        XCTAssertEqual(n, 4)
+        // it was like that before: nothing new to say, and no error
+        (r, _, n) = await asked([seen(8300, true, 60, 1000)], wish)
+        XCTAssertEqual(r?.state, LampState(on: true, level: 60))
+        XCTAssertEqual(n, 1)
+        // nobody knows
+        (r, _, n) = await asked(Array(repeating: (502, ""), count: 4), wish)
+        XCTAssertNil(r)
+        XCTAssertEqual(n, 4, "not again and again")
+        let s = Switch()
+        r = await s.way(nil).check(wish)
+        XCTAssertNil(r)
+        XCTAssertEqual(s.asked, [])
+    }
+
+    /// somebody else was faster, the window on the PC for example: no error, what they want is shown
+    func testOvertaken() async throws {
         let s = Switch(), way = s.way()
-        func seen(_ on: Bool, _ level: Int, _ at: Int) -> (Int, String) {
-            (200, #"{"light":{"on":true,"brightness":60,"at":5000},"seen":{"on":\#(on),"brightness":\#(level),"at":\#(at)}}"#)
-        }
-        s.answers = [seen(true, 55, 9000)]
-        let r = await way.check()
-        XCTAssertEqual(r?.state, LampState(on: true, level: 55))
-        XCTAssertEqual(r?.proven, true)
-        XCTAssertEqual(s.waited, [5.5])
-        XCTAssertEqual(s.asked, ["state"])
-        for nothing in [seen(false, 0, 1000), (502, ""), (200, "{}")] {
-            s.asked = []
-            s.answers = [nothing]
-            let r = await way.check()
-            XCTAssertNil(r)
-            XCTAssertEqual(s.asked, ["state"], "not again and again")
-        }
+        s.answers = [(409, #"{"error":"overtaken"}"#),
+                     (200, #"{"now":9000,"light":{"on":true,"brightness":30,"at":8000},"seen":{"on":false,"brightness":0,"at":1000},"color":{"on":false,"brightness":0,"last":2}}"#)]
+        let r = try await way.send(LampCommand(on: false), until: .distantFuture)
+        XCTAssertEqual(r.state, LampState(on: true, level: 30, tint: .colour(hue: 14, saturation: 78)))
+        XCTAssertFalse(r.proven, "the lamp has not done it yet")
+        XCTAssertEqual(s.asked, [#"do {"at":1800000000250,"id":"light","on":false}"#, "state"])
     }
 
     /// the clock of the watch is wrong: once more with the time of the switch
@@ -114,13 +166,11 @@ final class FlowSwitchTests: XCTestCase {
         s.answers = [(409, #"{"error":"late","now":1800003600000}"#), (200, "{}")]
         _ = try await way.send(LampCommand(on: false), until: .distantFuture)
         XCTAssertEqual(s.asked, [#"do {"at":1800000000250,"id":"light","on":false}"#, #"do {"at":1800003600000,"id":"light","on":false}"#])
-        for refused in [#"{"error":"overtaken"}"#, #"{"error":"late","now":1800003600000}"#] {
-            s.asked = []
-            s.answers = [(409, refused), (409, refused)]
-            let f = await fault { try await way.send(LampCommand(on: false), until: .distantFuture) }
-            XCTAssertEqual(f, .late)
-            XCTAssertEqual(s.asked.count, refused.contains("overtaken") ? 1 : 2, "not again and again")
-        }
+        s.asked = []
+        s.answers = Array(repeating: (409, #"{"error":"late","now":1800003600000}"#), count: 3)
+        let f = await fault { try await way.send(LampCommand(on: false), until: .distantFuture) }
+        XCTAssertEqual(f, .late)
+        XCTAssertEqual(s.asked.count, 2, "not again and again")
     }
 
     /// what the camera hands over: only the user's own form, https and nothing else
@@ -137,7 +187,7 @@ final class FlowSwitchTests: XCTestCase {
 
     func testFaults() async {
         let s = Switch()
-        for (status, expected) in [(401, LampFault.wrongKey), (409, .late), (429, .tooMany), (502, .noAnswer), (302, .noAnswer), (400, .noAnswer)] {
+        for (status, expected) in [(401, LampFault.wrongKey), (409, .late), (429, .tooMany), (502, .notPassed), (302, .notPassed), (400, .notPassed)] {
             s.status = status
             let sent = await fault { try await s.way().send(LampCommand(on: false), until: .distantFuture) }, read = await fault { try await s.way().read(until: .distantFuture) }
             XCTAssertEqual(sent, expected)
@@ -178,7 +228,7 @@ final class FlowSwitchTests: XCTestCase {
         // too late for another way
         let late = await fault { try await LampRoute(first: bad(.noAnswer), second: good).read(until: Date().addingTimeInterval(0.5)) }
         XCTAssertEqual(late, .noAnswer)
-        let overtaken = await fault { try await LampRoute(first: bad(.late), second: good).send(LampCommand(on: true), until: .distantFuture) }
-        XCTAssertEqual(overtaken, .late, "not once more on the other way")
+        let tooLate = await fault { try await LampRoute(first: bad(.late), second: good).send(LampCommand(on: true), until: .distantFuture) }
+        XCTAssertEqual(tooLate, .late, "not once more on the other way")
     }
 }

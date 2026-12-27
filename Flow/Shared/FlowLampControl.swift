@@ -8,20 +8,22 @@ protocol LampWay {
     /// so many commands it takes in a minute
     var perMinute: Int { get }
     /// `until`: nobody waits for the answer after that, and nothing may be switched any more
+    /// not `proven`: somebody has told the lamp something a moment ago, it is not known yet whether it has done it
     func read(until: Date) async throws -> LampReport
     /// comes back when the lamp has done it, or at least the way has passed it on: then the report is not `proven`
     func send(_ command: LampCommand, until: Date) async throws -> LampReport
-    /// some seconds after that, once: what the lamp itself says; nil if it has not said anything since, which is no error
-    func check() async -> LampReport?
+    /// After a report that was not `proven`: what the lamp itself says some seconds later, whether it is what was wished or not.
+    /// nil: not known, which is no error.
+    func check(_ wish: LampState) async -> LampReport?
 }
 
 extension LampWay {
     var rest: Double { 0 }
     var perMinute: Int { .max }
-    func check() async -> LampReport? { nil }
+    func check(_ wish: LampState) async -> LampReport? { nil }
 }
 
-/// All the screen needs. Between `close` and `open` nothing runs, and nothing is ever asked again and again.
+/// All the screen needs. Between `close` and `open` nothing runs, and the lamp is only asked after something has happened.
 /// Never more than one command is under way and one waits, the newest: the lamp follows the crown as fast as it can.
 @MainActor
 @Observable
@@ -104,7 +106,8 @@ final class LampControl {
         read()
     }
 
-    func set(on: Bool) { wish(LampCommand(on: on)) }
+    /// as bright as it is on the screen
+    func set(on: Bool) { wish(LampCommand(on: on, level: skills?.level ?? true ? state.level : nil)) }
 
     /// percent
     func set(level: Int) {
@@ -115,7 +118,8 @@ final class LampControl {
         guard can(tint) else { return }
         var t = tint
         if case let .white(k) = tint, let range = skills?.white { t = .white(min(range.upperBound, max(range.lowerBound, k))) }
-        wish(LampCommand(on: true, level: skills?.level ?? true ? level : nil, tint: t))
+        let lit = state.on == true
+        wish(LampCommand(on: true, level: skills?.level ?? true ? level ?? (lit ? nil : state.level) : nil, tint: t, colourOnly: lit))
     }
 
     func use(_ preset: LampPreset) { set(tint: preset.tint, level: preset.level) }
@@ -135,13 +139,18 @@ final class LampControl {
 
     private func read() {
         turn += 1
+        checker?.cancel()
         phase = .reading
         changed()
         let mine = turn, before = worker
         Task {
             // a last command from before comes first
             await before?.value
-            do { take(try await way.read(until: Self.end), mine) } catch { fail(LampFault(error), mine) }
+            do {
+                let r = try await way.read(until: Self.end)
+                take(r, mine)
+                if !r.proven { follow(state, mine) }
+            } catch { fail(LampFault(error), mine) }
         }
     }
 
@@ -175,19 +184,30 @@ final class LampControl {
                 confirmed = report.state
                 heard = Date()
                 take(report, mine, promised: report.proven ? nil : began)
-                if !report.proven, mine == turn, wanted { checker = Task { await check(mine) } }
+                if !report.proven { follow(state, mine) }
             } catch {
                 // the newer wish may only be a brightness: what did not arrive goes along with it
-                if let newer = pending { pending = c.followed(by: newer) } else { fail(LampFault(error), mine) }
+                if let newer = pending {
+                    pending = c.followed(by: newer)
+                } else {
+                    let why = LampFault(error), wished = c.applied(to: confirmed)
+                    fail(why, mine)
+                    if why.unsure { follow(wished, mine) }
+                }
             }
         }
         worker = nil
     }
 
-    private func check(_ mine: Int) async {
-        guard var r = await way.check(), mine == turn, wanted else { return }
-        r.state = r.state.filled(from: state)
-        take(r, mine)
+    /// asks later what the lamp really does, only while it is open
+    private func follow(_ wish: LampState, _ mine: Int) {
+        guard mine == turn, wanted, wish.on != nil else { return }
+        checker = Task {
+            guard var r = await way.check(wish), mine == turn, wanted else { return }
+            r.state = r.state.filled(from: state)
+            fault = nil
+            take(r, mine)
+        }
     }
 
     /// seconds until the way takes another command

@@ -29,6 +29,8 @@ final class LightMode {
 
     @ObservationIgnored private var lamp = LampState()
     @ObservationIgnored private var warned = false
+    /// how often it did not work since it is open
+    @ObservationIgnored private var tries = 0
     @ObservationIgnored private var pressed: LightPlaces.Place?
     @ObservationIgnored private var start = 0.0
     @ObservationIgnored private var turned = 0.0
@@ -65,6 +67,7 @@ final class LightMode {
         flip = false
         spun = 0
         warned = false
+        tries = 0
         control.open()
         let t = Self.now
         motion.open.go(1, L.open, at: t)
@@ -313,7 +316,9 @@ final class LightMode {
             flip = false
             spun = 0
         }
-        touch()
+        // while nothing is known it asks once more by itself, but it does not stay open for ever because of that
+        if known || tries == 0 { touch() }
+        tries += 1
         sign?.cancel()
         sign = Task { [weak self, stay] in
             guard (try? await Task.sleep(nanoseconds: UInt64(stay * 1e9))) != nil, let self, self.active else { return }

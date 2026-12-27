@@ -23,7 +23,7 @@ extension SwitchKey {
 
 /// To the lamp over the internet, without the iPhone: the switch takes a fixed state and passes it on to Google Home.
 /// What it accepts has not reached the lamp yet. That happens about a second later, and what the lamp then says itself is
-/// there after about five.
+/// there after about five, but only if something has changed, and never the colour.
 struct FlowSwitchWay: LampWay {
     /// one web request to the switch: no body only reads
     typealias Line = (_ key: SwitchKey, _ path: String, _ body: Data?, _ until: Date) async throws -> (status: Int, data: Data)
@@ -45,32 +45,51 @@ struct FlowSwitchWay: LampWay {
 
     private var skills: LampSkills { LampSkills(level: true, white: LampCommand.kelvins, colour: true, only: palette) }
 
-    /// What the lamp was told last or what it has said itself, whichever is newer.
+    /// What the lamp does, or what somebody has told it a moment ago: then the report is not `proven`.
     func read(until: Date) async throws -> LampReport {
         let s = try await look(until)
         guard max(s.light?.at ?? 0, s.seen?.at ?? 0) > 0 else { return LampReport(skills: skills) }
-        return report(s, lamp: s.said)
+        return report(s)
     }
 
-    /// The colour goes first. Also what the lamp seems to do already is sent: every press counts.
+    /// Only what the user has touched, the colour first: then the lamp comes on with it. Also what the lamp seems to do already
+    /// is sent, every press counts.
     func send(_ command: LampCommand, until: Date) async throws -> LampReport {
         let c = stepped(command)
-        if let tint = c.tint {
-            guard let n = palette.firstIndex(of: tint) else { throw LampFault.noAnswer }
-            _ = try await ask("do", ["id": "color", "level": n + 1], until)
+        var level = c.level
+        do {
+            if let tint = c.tint {
+                guard let n = palette.firstIndex(of: tint) else { throw LampFault.notPassed }
+                _ = try await ask("do", ["id": "color", "level": n + 1], until)
+            }
+            if !c.colourOnly {
+                var light: [String: Any] = ["id": "light"]
+                if let level { light["level"] = level } else { light["on"] = c.on }
+                // switched on without a brightness, it says which one the lamp had before
+                let told = try JSONDecoder().decode(Told.self, from: try await ask("do", light, until))
+                level = level ?? told.light?.level
+            }
+        } catch is Overtaken {
+            // somebody else was faster, the window on the PC for example: what they want counts
+            return try await read(until: until)
         }
-        var light: [String: Any] = ["id": "light"]
-        if let level = c.level { light["level"] = level } else { light["on"] = c.on }
-        // switched on without a brightness, it says which one the lamp had before
-        let told = try JSONDecoder().decode(Told.self, from: try await ask("do", light, until)).light
-        return LampReport(state: LampState(on: c.on, level: c.level ?? told?.level, tint: c.tint), proven: false)
+        return LampReport(state: LampState(on: c.on, level: level, tint: c.tint), proven: false)
     }
 
-    /// A lamp that already was like that has nothing to say, so silence is no error.
-    func check() async -> LampReport? {
-        guard (try? await pause(LightDesign.lampSays + 0.5)) != nil,
-              let s = try? await look(now().addingTimeInterval(LightDesign.lampFails)), s.said else { return nil }
-        return report(s, lamp: true)
+    /// Asked a few times, until the lamp does what was wished or has had time enough. Then it is told whatever it is.
+    func check(_ wish: LampState) async -> LampReport? {
+        guard key() != nil else { return nil }
+        let start = now()
+        var last: Told?
+        for at in LightDesign.lampAsks {
+            let left = at - now().timeIntervalSince(start)
+            guard left >= 0 else { continue }
+            guard (try? await pause(left)) != nil else { return nil }
+            guard let s = try? await look(now().addingTimeInterval(LightDesign.lampFails)) else { continue }
+            last = s
+            if s.does(wish) || s.settled { break }
+        }
+        return last.map { report($0) }
     }
 
     // MARK: inside
@@ -79,11 +98,11 @@ struct FlowSwitchWay: LampWay {
         LampCommand(on: c.on, level: c.level.map { Int((Double($0) / Double(Self.step)).rounded()) * Self.step }, tint: c.tint)
     }
 
-    private func report(_ s: Told, lamp: Bool) -> LampReport {
-        let one = lamp ? s.seen : s.light, n = s.color?.last ?? 0
+    private func report(_ s: Told) -> LampReport {
+        let one = s.real ? s.seen : s.light, n = s.color?.last ?? 0
         // off says nothing about the brightness it had before
-        return LampReport(state: LampState(on: one?.on, level: one?.level ?? s.light?.level, tint: palette.indices.contains(n - 1) ? palette[n - 1] : nil),
-                          skills: skills, proven: lamp)
+        let state = LampState(on: one?.on, level: one?.level ?? s.light?.level, tint: palette.indices.contains(n - 1) ? palette[n - 1] : nil)
+        return LampReport(state: state, skills: skills, proven: s.real || s.settled || s.does(state))
     }
 
     private func look(_ until: Date) async throws -> Told { try JSONDecoder().decode(Told.self, from: try await ask("state", nil, until)) }
@@ -101,17 +120,20 @@ struct FlowSwitchWay: LampWay {
         }
         let start = now()
         var answer = try await go(Int64((start.timeIntervalSince1970 * 1000).rounded()))
+        func refused() -> Refused? {
+            guard answer.status == 409 else { return nil }
+            return try? JSONDecoder().decode(Refused.self, from: answer.data)
+        }
         // The clock of this watch is wrong: once more with the time of the switch. But not if the command really was so slow.
-        if answer.status == 409, now().timeIntervalSince(start) < 3,
-           let r = try? JSONDecoder().decode(Refused.self, from: answer.data), r.error == "late", let time = r.now {
+        if now().timeIntervalSince(start) < 3, let r = refused(), r.error == "late", let time = r.now {
             answer = try await go(Int64(time.rounded()))
         }
         switch answer.status {
         case 200: return answer.data
         case 401: throw LampFault.wrongKey
-        case 409: throw LampFault.late
+        case 409: if refused()?.error == "overtaken" { throw Overtaken() } else { throw LampFault.late }
         case 429: throw LampFault.tooMany
-        default: throw LampFault.noAnswer
+        default: throw LampFault.notPassed
         }
     }
 
@@ -126,14 +148,30 @@ struct FlowSwitchWay: LampWay {
             var level: Int? { brightness > 0 ? brightness : nil }
         }
 
+        /// the time of the switch
+        var now: Double?
         /// what was asked last
         var light: One?
         /// what the real lamp does
         var seen: One?
         var color: One?
-        /// the lamp has said something since
-        var said: Bool { (seen?.at ?? 0) > (light?.at ?? 0) }
+
+        /// the lamp has had time enough for what it was asked last
+        var settled: Bool { (now ?? 0) - (light?.at ?? 0) > (LightDesign.lampAsks.last ?? 0) * 1000 - 100 }
+        /// What counts is what the lamp says: if it is newer, or if it has had time enough and did not do it, without power for example.
+        var real: Bool {
+            guard let said = seen?.at, said > 0 else { return false }
+            return said >= light?.at ?? 0 || settled
+        }
+
+        func does(_ wish: LampState) -> Bool {
+            guard let seen, (seen.at ?? 0) > 0, seen.on == wish.on else { return false }
+            return !seen.on || (wish.level.map { abs(seen.brightness - $0) < 3 } ?? true)
+        }
     }
+
+    /// a newer command was faster
+    private struct Overtaken: Error {}
 
     private struct Refused: Decodable {
         var error: String?
@@ -152,12 +190,12 @@ struct LampRoute: LampWay {
     func read(until: Date) async throws -> LampReport { try await go(until) { try await $0.read(until: until) } }
     func send(_ command: LampCommand, until: Date) async throws -> LampReport { try await go(until) { try await $0.send(command, until: until) } }
     /// the second way always knows at once
-    func check() async -> LampReport? { await first.check() }
+    func check(_ wish: LampState) async -> LampReport? { await first.check(wish) }
 
     private func go(_ until: Date, _ what: (LampWay) async throws -> LampReport) async throws -> LampReport {
         do { return try await what(first) } catch {
             let why = LampFault(error)
-            // a newer command was faster: not once more on the other way. And in less than a second the iPhone cannot do it.
+            // too late is too late on the other way, too. And in less than a second the iPhone cannot do it.
             if why == .late || until.timeIntervalSinceNow < 1 { throw why }
             do {
                 var r = try await what(second)
