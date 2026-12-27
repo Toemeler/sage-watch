@@ -41,10 +41,11 @@ func rings() -> FlowOutlines {
     }
     let left: [String: Any] = ["g": "o", "x": 14], right: [String: Any] = ["g": "o", "x": 84]
     let large: [String: Any] = ["g": "o", "s": 200, "x": 20, "y": 170]
-    let rows = [[[String: Any]]](repeating: [left, right], count: 60), hours = [[[String: Any]]](repeating: [large], count: 24)
+    let rows = [[[String: Any]]](repeating: [left, right], count: 60), hours = [[String: Any]](repeating: large, count: 24)
     let file: [String: Any] = ["size": 110, "base": [92, 184], "glyphs": ["o": [ring(0.29, 0.39, 1), ring(0.15, 0.25, -1)]],
                                "rows": ["1": rows, "2": rows], "hours": ["1": hours, "2": hours]]
-    return FlowOutlines(try! JSONSerialization.data(withJSONObject: file))!
+    guard let data = try? JSONSerialization.data(withJSONObject: file), let read = FlowOutlines(data) else { fatalError("the made-up digits are not in the app's format") }
+    return read
 }
 
 @main
@@ -140,7 +141,7 @@ struct Bench {
         time("new digit shapes II", blocks: 6, each: 1) { m += 1; _ = FlowField(hour: 13, minute: m, style: .two) }
         let exact = rings(), ring = FlowField(hour: 13, minute: 1, style: .one, outlines: exact)
         let inside = (0..<FlowField.width * FlowField.height).filter { ring.d[$0] < 0 }.count
-        precondition(inside > 10_000 && inside < 60_000, "the rings are not where they belong: \(inside)")
+        guard inside > 40_000, inside < 52_000 else { fatalError("the rings are not where they belong: \(inside) pixels inside instead of 46000") }
         time("NEW DIGITS as in the app, exact outlines", blocks: 12, each: 5) { _ = FlowField(hour: 13, minute: 1, style: .one, outlines: exact) }
         // one whole lap of the light: everything the engine does for a frame
         let l = look("jetblack")
