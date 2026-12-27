@@ -55,7 +55,8 @@ struct FlowEntry: Hashable {
         guard v.count == 13 else { return nil }
         func seconds(_ s: String) -> Double? { Double(s).flatMap { $0 >= 0 && $0 < 1e8 ? $0 : nil } }
         func yes(_ s: String) -> Bool? { s == "1" ? true : s == "0" ? false : nil }
-        guard let number = Int(v[0]), number > 0, let time = Int(v[1]), time > 1_000_000_000, time < 10_000_000_000,
+        // some watches count in 32 bits: no whole number may be larger
+        guard let number = Int(v[0]), number > 0, let time = Int(v[1]), time > 1_000_000_000, time < Int(Int32.max),
               let event = Event(rawValue: v[2]), let charging = yes(v[4]), let awake = seconds(v[5]), let still = seconds(v[6]),
               let hidden = seconds(v[7]), let processor = seconds(v[8]), let pictures = Int(v[9]), pictures >= 0,
               let memory = Int(v[10]), memory >= 0, let workout = yes(v[11]), let build = Int(v[12]) else { return nil }
